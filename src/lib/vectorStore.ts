@@ -135,6 +135,7 @@ export function searchDocument(
         chunkIndex: chunk.chunkIndex,
         text: chunk.text,
         score,
+        pageNumber: chunk.pageNumber || 1,
       });
     }
   }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { extractTextFromPDFBuffer } from "@/lib/pdf";
-import { chunkDocumentText } from "@/lib/chunker";
+import { chunkDocumentText, chunkDocumentPages } from "@/lib/chunker";
 import { generateEmbeddings } from "@/lib/openrouter";
 import { storeDocument } from "@/lib/vectorStore";
 import { ExtractTextResponse } from "@/lib/types";
@@ -19,7 +19,7 @@ export async function POST(request: NextRequest) {
     const buffer = Buffer.from(fileBase64, "base64");
 
     // 2. Extract text and page count using local PDF parser
-    const { text, totalPages } = await extractTextFromPDFBuffer(buffer);
+    const { text, totalPages, pages } = await extractTextFromPDFBuffer(buffer);
 
     if (!text || text.trim().length === 0) {
       return NextResponse.json(
@@ -34,8 +34,10 @@ export async function POST(request: NextRequest) {
     // 3. Generate unique document ID
     const documentId = crypto.randomUUID();
 
-    // 4. Chunk document text
-    const chunks = chunkDocumentText(text);
+    // 4. Chunk document pages (page-aware)
+    const chunks = pages && pages.length > 0
+      ? chunkDocumentPages(pages)
+      : chunkDocumentText(text);
 
     // 5. Generate embeddings for each chunk via OpenRouter
     let embeddings: number[][] = [];
@@ -55,6 +57,7 @@ export async function POST(request: NextRequest) {
       text,
       totalPages,
       chunkCount: chunks.length,
+      chunks,
     };
 
     return NextResponse.json(responseData);

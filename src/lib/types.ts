@@ -5,6 +5,7 @@ export interface DocumentChunk {
   charStart: number;
   charEnd: number;
   tokenCountEstimate: number;
+  pageNumber: number;
   metadata?: Record<string, unknown>;
 }
 
@@ -26,6 +27,7 @@ export interface SearchResult {
   chunkIndex: number;
   text: string;
   score: number;
+  pageNumber?: number;
 }
 
 export interface ChatHistoryMessage {
@@ -38,6 +40,7 @@ export interface ExtractTextResponse {
   text: string;
   totalPages: number;
   chunkCount: number;
+  chunks?: DocumentChunk[];
   error?: string;
 }
 

@@ -5,7 +5,7 @@ const DEFAULT_CHAT_MODEL =
 const DEFAULT_EMBEDDING_MODEL =
   process.env.OPENROUTER_EMBEDDING_MODEL || "nvidia/nemotron-3-embed-1b:free";
 
-// List of fallback free & high-reliability models
+// List of fallback free & high-reliability models specified by user
 const FALLBACK_CHAT_MODELS = [
   "google/gemma-4-26b-a4b-it:free",
   "minimax/minimax-m2.7:free",
@@ -58,7 +58,7 @@ function normalizeMessages(
 }
 
 /**
- * Generate a non-streaming chat completion with automatic fallback on 429/5xx errors
+ * Generate a non-streaming chat completion with automatic fallback
  */
 export async function generateChatCompletion(
   messagesOrPrompt: string | OpenAI.Chat.Completions.ChatCompletionMessageParam[],
@@ -89,10 +89,10 @@ export async function generateChatCompletion(
     } catch (err) {
       lastError = err;
       console.warn(
-        `[OpenRouter] Model ${candidate} encountered an error:`,
+        `[OpenRouter] Model ${candidate} failed. Trying next fallback model...`,
         (err as Error).message || err
       );
-      await new Promise((res) => setTimeout(res, 1000));
+      await new Promise((res) => setTimeout(res, 500));
     }
   }
 
@@ -100,7 +100,7 @@ export async function generateChatCompletion(
 }
 
 /**
- * Generate a real-time streaming chat completion with automatic fallback on 429/5xx errors
+ * Generate a real-time streaming chat completion with automatic fallback
  */
 export async function streamChatCompletion(
   messagesOrPrompt: string | OpenAI.Chat.Completions.ChatCompletionMessageParam[],
@@ -146,17 +146,17 @@ export async function streamChatCompletion(
     } catch (err) {
       lastError = err;
       console.warn(
-        `[OpenRouter Stream] Model ${candidate} failed (likely rate-limited). Attempting fallback...`,
+        `[OpenRouter Stream] Model ${candidate} failed (rate-limited / error). Trying next fallback model...`,
         (err as Error).message || err
       );
-      await new Promise((res) => setTimeout(res, 1000));
+      await new Promise((res) => setTimeout(res, 500));
     }
   }
 
   throw (
     lastError ||
     new Error(
-      "OpenRouter rate limit reached across all available fallback models. Please wait a few seconds and try again."
+      "OpenRouter rate limit reached across all available fallback models. Please wait a moment and try again."
     )
   );
 }
@@ -214,14 +214,14 @@ export async function generateEmbeddings(
     } catch (err) {
       lastError = err;
       console.warn(
-        `[OpenRouter Embeddings] Model ${candidate} failed. Trying fallback...`,
+        `[OpenRouter Embeddings] Model ${candidate} failed. Trying next fallback...`,
         (err as Error).message || err
       );
-      await new Promise((res) => setTimeout(res, 1000));
+      await new Promise((res) => setTimeout(res, 500));
     }
   }
 
   throw lastError || new Error("All embedding models failed");
 }
 
-export { DEFAULT_CHAT_MODEL, DEFAULT_EMBEDDING_MODEL };
+export { DEFAULT_CHAT_MODEL, DEFAULT_EMBEDDING_MODEL, FALLBACK_CHAT_MODELS, FALLBACK_EMBEDDING_MODELS };

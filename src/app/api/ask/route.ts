@@ -37,7 +37,10 @@ export async function POST(request: NextRequest) {
             sources = searchDocument(documentId, queryEmbedding, 5, 0.2);
             if (sources.length > 0) {
               relevantContext = sources
-                .map((src, index) => `[Excerpt ${index + 1} - Chunk #${src.chunkIndex + 1}]:\n${src.text}`)
+                .map(
+                  (src) =>
+                    `[Chunk #${src.chunkIndex + 1}]:\n${src.text}`
+                )
                 .join("\n\n---\n\n");
             }
           }
@@ -70,12 +73,16 @@ DOCUMENT CONTEXT:
 ${relevantContext}
 
 ---
-Guidelines:
+CRITICAL CITATION RULES:
+1. Whenever you state any fact, party name, obligation, fee, liability, deadline, or clause from the document, ALWAYS append an inline citation mark in the exact format [cite:N] (where N is the 1-based chunk number corresponding to the relevant excerpt above, e.g. [cite:1] or [cite:3]).
+2. Example: "Northstar Analytics, Inc. [cite:1] agrees to deliver the software within 30 days [cite:2] for a fixed fee of $10,000 [cite:3]."
+3. Place [cite:N] directly after the corresponding sentence, phrase, or clause.
+
+General Guidelines:
 - Answer the user's questions clearly, objectively, and accurately based on the document context and ongoing conversation history.
-- You HAVE access to previous messages in our dialogue. If the user asks a follow-up question (e.g. "tell me again", "in continuation", "what did you say earlier?"), use the conversation history to maintain context.
-- If the answer is directly stated in the context, provide the relevant information and cite relevant sections/clauses where appropriate.
+- If the user asks a follow-up question (e.g. "tell me again", "in continuation", "who is the second party?"), use the conversation history to maintain context.
 - If the information is NOT present in the provided document context, state clearly: "Based on the provided document, this information is not mentioned."
-- If the question asks for definitive legal advice, remind the user to consult with a qualified attorney for formal legal counsel.`;
+- If the question asks for definitive legal advice, remind the user to consult with a qualified attorney for formal counsel.`;
 
     // Construct full multi-turn conversation messages
     const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
