@@ -1,84 +1,123 @@
-import { VertexAI } from "@google-cloud/vertexai";
 import { NextRequest, NextResponse } from "next/server";
-
-interface VertexAIConfig {
-  project: string;
-  location: string;
-  googleAuthOptions?: {
-    credentials?: Record<string, unknown>;
-    keyFilename?: string;
-  };
-}
+import { streamChatCompletion, generateEmbeddings } from "@/lib/openrouter";
+import { getDocument, searchDocument } from "@/lib/vectorStore";
+import { ChatHistoryMessage, SearchResult } from "@/lib/types";
+import OpenAI from "openai";
 
 export async function POST(request: NextRequest) {
   try {
-    const { documentText, question } = await request.json();
-    if (!documentText || !question) {
-      return NextResponse.json({ error: "Missing documentText or question" }, { status: 400 });
+    const { documentText, documentId, question, history } = await request.json();
+
+    if (!question || (!documentText && !documentId)) {
+      return NextResponse.json(
+        { error: "Missing required fields: question and documentId or documentText" },
+        { status: 400 }
+      );
     }
 
-    // Initialize Vertex AI with proper configuration
-    const vertexConfig: VertexAIConfig = { 
-      project: process.env.PROJECT_ID!, 
-      location: "us-east1" // Try different region for Vertex AI
-    };
-    
-    // Add credentials - prioritize JSON string over file path
-    if (process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
-      try {
-        const credentials = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
-        vertexConfig.googleAuthOptions = {
-          credentials: credentials
-        };
-      } catch (error) {
-        console.error("Failed to parse GOOGLE_SERVICE_ACCOUNT_JSON:", error);
-        return NextResponse.json({ 
-          error: "Invalid service account JSON format" 
-        }, { status: 500 });
+    let relevantContext = "";
+    let sources: SearchResult[] = [];
+
+    // 1. If documentId is available, perform semantic search over the vector store
+    if (documentId) {
+      const doc = getDocument(documentId);
+      if (doc && doc.chunks.length > 0) {
+        try {
+          // If follow-up question references previous context, combine recent turn with current query for vector retrieval
+          const previousTurn =
+            Array.isArray(history) && history.length > 0
+              ? history[history.length - 1]?.content || ""
+              : "";
+          const searchQuery = previousTurn
+            ? `${question} ${previousTurn.slice(0, 150)}`
+            : question;
+
+          const [queryEmbedding] = await generateEmbeddings([searchQuery]);
+          if (queryEmbedding && queryEmbedding.length > 0) {
+            sources = searchDocument(documentId, queryEmbedding, 5, 0.2);
+            if (sources.length > 0) {
+              relevantContext = sources
+                .map((src, index) => `[Excerpt ${index + 1} - Chunk #${src.chunkIndex + 1}]:\n${src.text}`)
+                .join("\n\n---\n\n");
+            }
+          }
+        } catch (searchError) {
+          console.warn("Vector search warning, falling back to full text:", searchError);
+        }
+
+        // Fallback if vector search yielded no relevant chunks
+        if (!relevantContext && doc.fullText) {
+          relevantContext = doc.fullText;
+        }
       }
-    } else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-      vertexConfig.googleAuthOptions = {
-        keyFilename: process.env.GOOGLE_APPLICATION_CREDENTIALS
-      };
     }
-    // If neither is provided, will use default credentials
 
-    const vertex = new VertexAI(vertexConfig);
-    const model = vertex.getGenerativeModel({ model: "gemini-2.5-pro" });
+    // 2. Fallback to raw documentText if no context was retrieved yet
+    if (!relevantContext && documentText) {
+      relevantContext = documentText;
+    }
 
-    const prompt = `You are a helpful legal assistant with expertise in contract and legal document analysis.
+    if (!relevantContext) {
+      return NextResponse.json(
+        { error: "Document context could not be found. Please re-upload the document." },
+        { status: 404 }
+      );
+    }
 
-Based ONLY on the document provided below, answer the user's question clearly and accurately.
+    const systemPrompt = `You are a helpful legal assistant with expertise in contract and legal document analysis.
 
+DOCUMENT CONTEXT:
+${relevantContext}
+
+---
 Guidelines:
-- If the answer is directly stated in the document, provide the relevant information with specific references
-- If the answer requires interpretation of legal language, explain it in plain English
-- If the information is not present in the document, clearly state that you cannot find it
-- Cite specific sections or clauses when possible
-- If the question involves legal advice, remind the user to consult with a qualified attorney
+- Answer the user's questions clearly, objectively, and accurately based on the document context and ongoing conversation history.
+- You HAVE access to previous messages in our dialogue. If the user asks a follow-up question (e.g. "tell me again", "in continuation", "what did you say earlier?"), use the conversation history to maintain context.
+- If the answer is directly stated in the context, provide the relevant information and cite relevant sections/clauses where appropriate.
+- If the information is NOT present in the provided document context, state clearly: "Based on the provided document, this information is not mentioned."
+- If the question asks for definitive legal advice, remind the user to consult with a qualified attorney for formal legal counsel.`;
 
-Document:
-${documentText}
+    // Construct full multi-turn conversation messages
+    const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+      { role: "system", content: systemPrompt },
+    ];
 
-User Question: ${question}
-
-Answer:`;
-
-    const result = await model.generateContent(prompt);
-    const answer = result.response.candidates?.[0]?.content?.parts?.[0]?.text || "";
-
-    return NextResponse.json({ answer });
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
-    console.error("Q&A Error:", error);
-    
-    // Provide more specific error messages
-    if (errorMessage.includes("SyntaxError") || errorMessage.includes("<!DOCTYPE")) {
-      return NextResponse.json({ 
-        error: "Authentication error with Vertex AI. Please check your credentials and project configuration." 
-      }, { status: 500 });
+    // Append previous dialogue turns (up to the last 8 messages)
+    if (Array.isArray(history)) {
+      const recentHistory = (history as ChatHistoryMessage[]).slice(-8);
+      for (const turn of recentHistory) {
+        if (turn.role === "user" || turn.role === "assistant") {
+          messages.push({
+            role: turn.role,
+            content: turn.content,
+          });
+        }
+      }
     }
-    
+
+    // Append current user question
+    messages.push({
+      role: "user",
+      content: question,
+    });
+
+    const stream = await streamChatCompletion(messages);
+
+    const headers: Record<string, string> = {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Transfer-Encoding": "chunked",
+    };
+
+    if (sources.length > 0) {
+      headers["X-Sources"] = Buffer.from(JSON.stringify(sources)).toString("base64");
+    }
+
+    return new Response(stream, { headers });
+  } catch (error) {
+    console.error("Ask Q&A error:", error);
+    const errorMessage =
+      error instanceof Error ? error.message : "Failed to answer question";
+
     return NextResponse.json({ error: errorMessage }, { status: 500 });
   }
 }

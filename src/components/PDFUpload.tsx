@@ -1,21 +1,34 @@
 "use client";
 
 import { useState, useRef } from "react";
+import { ExtractTextResponse } from "@/lib/types";
+
+export interface DocumentMetadata {
+  fileName: string;
+  totalPages: number;
+  chunkCount: number;
+}
 
 interface PDFUploadProps {
-  onDocumentProcessed: (text: string, summary: string) => void;
+  onDocumentProcessed: (
+    documentId: string,
+    text: string,
+    summary: string,
+    meta: DocumentMetadata
+  ) => void;
   isProcessing: boolean;
   setIsProcessing: (processing: boolean) => void;
 }
 
-export default function PDFUpload({ 
-  onDocumentProcessed, 
-  isProcessing, 
-  setIsProcessing 
+export default function PDFUpload({
+  onDocumentProcessed,
+  isProcessing,
+  setIsProcessing,
 }: PDFUploadProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string>("");
-  const [uploadedFileName, setUploadedFileName] = useState<string>("");
+  const [statusMessage, setStatusMessage] = useState<string>("");
+  const [uploadedMeta, setUploadedMeta] = useState<DocumentMetadata | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const convertToBase64 = (file: File): Promise<string> => {
@@ -24,8 +37,7 @@ export default function PDFUpload({
       reader.readAsDataURL(file);
       reader.onload = () => {
         const result = reader.result as string;
-        // Remove the data:application/pdf;base64, prefix
-        const base64 = result.split(',')[1];
+        const base64 = result.split(",")[1];
         resolve(base64);
       };
       reader.onerror = (error) => reject(error);
@@ -36,64 +48,108 @@ export default function PDFUpload({
     try {
       setIsProcessing(true);
       setError("");
-      setUploadedFileName(file.name);
+      setUploadedMeta(null);
+      setStatusMessage("Extracting text and indexing document vectors in parallel...");
 
-      // Convert to base64
+      // 1. Convert to base64
       const fileBase64 = await convertToBase64(file);
 
-      // Extract text using OCR
+      // 2. Extract text and build vector index
       const ocrResponse = await fetch("/api/extract-text", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ fileBase64 }),
+        body: JSON.stringify({ fileBase64, fileName: file.name }),
       });
 
       if (!ocrResponse.ok) {
-        throw new Error(`OCR failed: ${ocrResponse.statusText}`);
+        const errorData = await ocrResponse.json().catch(() => ({}));
+        throw new Error(errorData.error || `Extraction failed with status: ${ocrResponse.status}`);
       }
 
-      const { text } = await ocrResponse.json();
+      const extractData: ExtractTextResponse = await ocrResponse.json();
 
-      if (!text || text.trim().length === 0) {
-        throw new Error("No text could be extracted from the document. Please ensure it's a readable PDF.");
+      if (!extractData.text || extractData.text.trim().length === 0) {
+        throw new Error("No readable text could be extracted from the document.");
       }
 
-      // Summarize the document
+      const meta: DocumentMetadata = {
+        fileName: file.name,
+        totalPages: extractData.totalPages || 1,
+        chunkCount: extractData.chunkCount || 1,
+      };
+
+      setUploadedMeta(meta);
+      setStatusMessage("Streaming AI legal summary...");
+
+      // 3. Summarize document with streaming response
       const summaryResponse = await fetch("/api/summarize", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ documentText: text }),
+        body: JSON.stringify({
+          documentId: extractData.documentId,
+          documentText: extractData.text,
+        }),
       });
 
       if (!summaryResponse.ok) {
-        throw new Error(`Summarization failed: ${summaryResponse.statusText}`);
+        const errorData = await summaryResponse.json().catch(() => ({}));
+        throw new Error(errorData.error || `Summarization failed: ${summaryResponse.statusText}`);
       }
 
-      const { summary } = await summaryResponse.json();
+      const reader = summaryResponse.body?.getReader();
+      let accumulatedSummary = "";
 
-      // Pass the results back to parent
-      onDocumentProcessed(text, summary);
+      if (reader) {
+        const decoder = new TextDecoder();
+        // Immediately reveal chat & summary container
+        onDocumentProcessed(extractData.documentId, extractData.text, "", meta);
+        setIsProcessing(false);
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          accumulatedSummary += decoder.decode(value, { stream: true });
+          onDocumentProcessed(
+            extractData.documentId,
+            extractData.text,
+            accumulatedSummary,
+            meta
+          );
+        }
+      } else {
+        accumulatedSummary = await summaryResponse.text();
+        onDocumentProcessed(
+          extractData.documentId,
+          extractData.text,
+          accumulatedSummary,
+          meta
+        );
+      }
+
+      setStatusMessage("");
     } catch (err) {
       console.error("Document processing error:", err);
-      const errorMessage = err instanceof Error ? err.message : "Failed to process document";
+      const errorMessage =
+        err instanceof Error ? err.message : "Failed to process document";
       setError(errorMessage);
+      setStatusMessage("");
     } finally {
       setIsProcessing(false);
     }
   };
 
   const handleFile = (file: File) => {
-    if (file.type !== "application/pdf") {
-      setError("Please upload a PDF file only.");
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      setError("Please upload a valid PDF document.");
       return;
     }
 
-    if (file.size > 10 * 1024 * 1024) { // 10MB limit
-      setError("File size must be less than 10MB.");
+    if (file.size > 20 * 1024 * 1024) {
+      setError("File size must be less than 20MB.");
       return;
     }
 
@@ -103,7 +159,7 @@ export default function PDFUpload({
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    
+
     const files = e.dataTransfer.files;
     if (files.length > 0) {
       handleFile(files[0]);
@@ -117,22 +173,15 @@ export default function PDFUpload({
     }
   };
 
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(true);
-  };
-
-  const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-  };
-
   return (
     <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-      <h2 className="text-lg font-semibold text-gray-900 mb-4">
-        Upload Legal Document
-      </h2>
-      
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-lg font-semibold text-gray-900">Upload Legal Document</h2>
+        <span className="text-xs bg-indigo-50 text-indigo-700 font-medium px-2 py-1 rounded">
+          Parallel RAG + Real-time Streaming
+        </span>
+      </div>
+
       <div
         className={`border-2 border-dashed rounded-lg p-8 text-center transition-colors ${
           isDragging
@@ -140,18 +189,24 @@ export default function PDFUpload({
             : "border-gray-300 hover:border-gray-400"
         } ${isProcessing ? "opacity-50 pointer-events-none" : ""}`}
         onDrop={handleDrop}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDragging(true);
+        }}
+        onDragLeave={(e) => {
+          e.preventDefault();
+          setIsDragging(false);
+        }}
       >
         <input
           ref={fileInputRef}
           type="file"
-          accept=".pdf"
+          accept=".pdf,application/pdf"
           onChange={handleFileInput}
           className="hidden"
           disabled={isProcessing}
         />
-        
+
         <div className="space-y-3">
           <div className="mx-auto w-12 h-12 bg-gray-100 rounded-lg flex items-center justify-center">
             <svg
@@ -168,23 +223,21 @@ export default function PDFUpload({
               />
             </svg>
           </div>
-          
+
           {isProcessing ? (
             <div className="space-y-2">
               <div className="flex items-center justify-center space-x-2">
                 <div className="animate-spin h-4 w-4 border-2 border-blue-600 border-t-transparent rounded-full"></div>
-                <span className="text-sm text-gray-600">Processing document...</span>
+                <span className="text-sm font-medium text-gray-700">
+                  {statusMessage || "Processing document..."}
+                </span>
               </div>
-              {uploadedFileName && (
-                <p className="text-xs text-gray-500">
-                  Processing: {uploadedFileName}
-                </p>
-              )}
             </div>
           ) : (
             <div className="space-y-2">
               <p className="text-sm text-gray-600">
                 <button
+                  type="button"
                   onClick={() => fileInputRef.current?.click()}
                   className="text-blue-600 hover:text-blue-500 font-medium"
                 >
@@ -192,9 +245,7 @@ export default function PDFUpload({
                 </button>{" "}
                 or drag and drop
               </p>
-              <p className="text-xs text-gray-500">
-                PDF files only, up to 10MB
-              </p>
+              <p className="text-xs text-gray-500">PDF files up to 20MB</p>
             </div>
           )}
         </div>
@@ -206,11 +257,26 @@ export default function PDFUpload({
         </div>
       )}
 
-      {uploadedFileName && !isProcessing && !error && (
-        <div className="mt-4 p-3 bg-green-50 border border-green-200 rounded-md">
-          <p className="text-sm text-green-600">
-            ✓ Successfully processed: {uploadedFileName}
-          </p>
+      {uploadedMeta && !error && (
+        <div className="mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-md flex items-center justify-between">
+          <div className="flex items-center space-x-2 text-sm text-emerald-800 font-medium">
+            <svg className="w-4 h-4 text-emerald-600" fill="currentColor" viewBox="0 0 20 20">
+              <path
+                fillRule="evenodd"
+                d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
+                clipRule="evenodd"
+              />
+            </svg>
+            <span className="truncate max-w-[200px] sm:max-w-xs">{uploadedMeta.fileName}</span>
+          </div>
+          <div className="flex space-x-2 text-xs text-emerald-700">
+            <span className="bg-emerald-100 px-2 py-0.5 rounded font-mono">
+              {uploadedMeta.totalPages} {uploadedMeta.totalPages === 1 ? "page" : "pages"}
+            </span>
+            <span className="bg-emerald-100 px-2 py-0.5 rounded font-mono">
+              {uploadedMeta.chunkCount} vector {uploadedMeta.chunkCount === 1 ? "chunk" : "chunks"}
+            </span>
+          </div>
         </div>
       )}
     </div>

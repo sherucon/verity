@@ -1,81 +1,60 @@
-import { VertexAI } from "@google-cloud/vertexai";
 import { NextRequest, NextResponse } from "next/server";
-
-interface VertexAIConfig {
-  project: string;
-  location: string;
-  googleAuthOptions?: {
-    credentials?: Record<string, unknown>;
-    keyFilename?: string;
-  };
-}
+import { streamChatCompletion } from "@/lib/openrouter";
+import { getDocument } from "@/lib/vectorStore";
 
 export async function POST(request: NextRequest) {
   try {
-    const { documentText } = await request.json();
-    if (!documentText) {
-      return NextResponse.json({ error: "Missing documentText" }, { status: 400 });
-    }
+    const { documentText, documentId } = await request.json();
 
-    // Initialize Vertex AI with proper configuration
-    const vertexConfig: VertexAIConfig = { 
-      project: process.env.PROJECT_ID!, 
-      location: "us-east1" // Try different region for Vertex AI
-    };
-    
-    // Add credentials - prioritize JSON string over file path
-    if (process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
-      try {
-        const credentials = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
-        vertexConfig.googleAuthOptions = {
-          credentials: credentials
-        };
-      } catch (error) {
-        console.error("Failed to parse GOOGLE_SERVICE_ACCOUNT_JSON:", error);
-        return NextResponse.json({ 
-          error: "Invalid service account JSON format" 
-        }, { status: 500 });
+    let textToSummarize = documentText;
+
+    // If text was not provided directly in payload, try retrieving from vector store
+    if (!textToSummarize && documentId) {
+      const doc = getDocument(documentId);
+      if (doc) {
+        textToSummarize = doc.fullText;
       }
-    } else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-      vertexConfig.googleAuthOptions = {
-        keyFilename: process.env.GOOGLE_APPLICATION_CREDENTIALS
-      };
     }
-    // If neither is provided, will use default credentials
 
-    const vertex = new VertexAI(vertexConfig);
-    const model = vertex.getGenerativeModel({ model: "gemini-2.5-pro" });
+    if (!textToSummarize || textToSummarize.trim().length === 0) {
+      return NextResponse.json(
+        { error: "Missing documentText or documentId" },
+        { status: 400 }
+      );
+    }
 
-    const prompt = `You are a legal assistant specializing in document analysis. 
-Summarize the following legal document into clear, actionable bullet points. 
-Focus on:
-- Key obligations and responsibilities for each party
-- Important rights and protections
-- Potential risks and liabilities
-- Critical deadlines or time-sensitive clauses
-- Financial terms and payment obligations
-- Termination conditions
+    const systemPrompt =
+      "You are a professional legal assistant specializing in contract and legal document analysis. Provide clear, objective, and well-structured legal summaries.";
 
-Format your response with clear bullet points and section headers where appropriate.
+    const prompt = `Summarize the following legal document into clear, actionable bullet points and sections.
 
-Document:
-${documentText}`;
+Focus specifically on:
+- **Key Obligations & Responsibilities**: What each party is required to do
+- **Important Rights & Protections**: Specific privileges, warranties, and protections granted
+- **Potential Risks & Liabilities**: Indemnification clauses, liability caps, warranties, and risks
+- **Critical Deadlines & Time-Sensitive Clauses**: Notice periods, renewal windows, milestones
+- **Financial Terms & Payment Obligations**: Fees, billing schedules, penalties, taxes
+- **Termination Conditions & Remedies**: Grounds for termination, cure periods, survival terms
 
-    const result = await model.generateContent(prompt);
-    const summary = result.response.candidates?.[0]?.content?.parts?.[0]?.text || "";
+Format your response with clear markdown headers, bold keywords, and concise bullet points.
 
-    return NextResponse.json({ summary });
+---
+DOCUMENT:
+${textToSummarize}`;
+
+    const stream = await streamChatCompletion(prompt, systemPrompt);
+
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Transfer-Encoding": "chunked",
+      },
+    });
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
-    console.error("Summarization Error:", error);
-    
-    // Provide more specific error messages
-    if (errorMessage.includes("SyntaxError") || errorMessage.includes("<!DOCTYPE")) {
-      return NextResponse.json({ 
-        error: "Authentication error with Vertex AI. Please check your credentials and project configuration." 
-      }, { status: 500 });
-    }
-    
+    console.error("Summarization error:", error);
+    const errorMessage =
+      error instanceof Error ? error.message : "Failed to summarize document";
+
     return NextResponse.json({ error: errorMessage }, { status: 500 });
   }
 }
