@@ -1,24 +1,7 @@
 import OpenAI from "openai";
+import type { PrivacyContext } from "@/lib/privacy";
 
-const DEFAULT_CHAT_MODEL =
-  process.env.OPENROUTER_MODEL || "google/gemma-4-26b-a4b-it:free";
-const DEFAULT_EMBEDDING_MODEL =
-  process.env.OPENROUTER_EMBEDDING_MODEL || "nvidia/nemotron-3-embed-1b:free";
-
-// List of fallback free & high-reliability models specified by user
-const FALLBACK_CHAT_MODELS = [
-  "google/gemma-4-26b-a4b-it:free",
-  "minimax/minimax-m2.7:free",
-  "minimax/minimax-m3:free",
-  "thinkingmachines/inkling-small:free",
-  "liquid/lfm-2.5-2.6b:free",
-];
-
-const FALLBACK_EMBEDDING_MODELS = [
-  "nvidia/nemotron-3-embed-1b:free",
-  "nvidia/llama-nemotron-embed-vl-1b-v2:free",
-  "liquid/lfm-2.5-embedding-350m:free",
-];
+const DEFAULT_CHAT_MODEL = "openrouter/free";
 
 export function getOpenRouterClient(): OpenAI {
   const apiKey = process.env.OR_API_KEY || process.env.OPENROUTER_API_KEY;
@@ -29,7 +12,7 @@ export function getOpenRouterClient(): OpenAI {
   }
 
   return new OpenAI({
-    baseURL: "https://openrouter.ai/api/v1",
+    baseURL: process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1",
     apiKey: apiKey,
     defaultHeaders: {
       "HTTP-Referer": process.env.OPENROUTER_SITE_URL || "http://localhost:3000",
@@ -57,171 +40,117 @@ function normalizeMessages(
   return messages;
 }
 
+function assertPrivacyContext(privacyContext: PrivacyContext | undefined): PrivacyContext {
+  if (
+    !privacyContext ||
+    typeof privacyContext.redact !== "function" ||
+    typeof privacyContext.rehydrate !== "function" ||
+    typeof privacyContext.createStreamRehydrator !== "function"
+  ) {
+    throw new Error(
+      "Privacy gate error: a privacy context is required for every LLM request."
+    );
+  }
+  return privacyContext;
+}
+
+function redactMessages(
+  messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[],
+  privacyContext: PrivacyContext
+): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
+  return messages.map((message) => {
+    const content = message.content;
+    if (typeof content === "string") {
+      return {
+        ...message,
+        content: privacyContext.redact(content),
+      } as OpenAI.Chat.Completions.ChatCompletionMessageParam;
+    }
+    if (content === null || content === undefined) {
+      return message;
+    }
+    throw new Error(
+      "Privacy gate error: unsupported non-text message content cannot be safely redacted."
+    );
+  });
+}
+
 /**
- * Generate a non-streaming chat completion with automatic fallback
+ * Generate a non-streaming chat completion through the privacy gate.
+ * All outgoing messages are redacted and the response is rehydrated.
  */
 export async function generateChatCompletion(
   messagesOrPrompt: string | OpenAI.Chat.Completions.ChatCompletionMessageParam[],
-  systemPrompt?: string,
+  systemPrompt: string | undefined,
+  privacyContext: PrivacyContext,
   modelName: string = DEFAULT_CHAT_MODEL
 ): Promise<string> {
+  const privacy = assertPrivacyContext(privacyContext);
   const client = getOpenRouterClient();
-  const messages = normalizeMessages(messagesOrPrompt, systemPrompt);
-
-  const candidateModels = Array.from(
-    new Set([modelName, ...FALLBACK_CHAT_MODELS])
+  const messages = redactMessages(
+    normalizeMessages(messagesOrPrompt, systemPrompt),
+    privacy
   );
 
-  let lastError: unknown = null;
+  const response = await client.chat.completions.create({
+    model: modelName,
+    messages: messages,
+    temperature: 0.2,
+  });
 
-  for (const candidate of candidateModels) {
-    try {
-      const response = await client.chat.completions.create({
-        model: candidate,
-        messages: messages,
-        temperature: 0.2,
-      });
-
-      const content = response.choices[0]?.message?.content;
-      if (content) {
-        return content;
-      }
-    } catch (err) {
-      lastError = err;
-      console.warn(
-        `[OpenRouter] Model ${candidate} failed. Trying next fallback model...`,
-        (err as Error).message || err
-      );
-      await new Promise((res) => setTimeout(res, 500));
-    }
+  const content = response.choices[0]?.message?.content;
+  if (!content) {
+    throw new Error("OpenRouter returned an empty response");
   }
-
-  throw lastError || new Error("All chat candidate models failed");
+  return privacy.rehydrate(content);
 }
 
 /**
- * Generate a real-time streaming chat completion with automatic fallback
+ * Generate a real-time streaming chat completion through the privacy gate.
+ * Outgoing messages are redacted before egress and streamed chunks are
+ * rehydrated across chunk boundaries before reaching the client.
  */
 export async function streamChatCompletion(
   messagesOrPrompt: string | OpenAI.Chat.Completions.ChatCompletionMessageParam[],
-  systemPrompt?: string,
+  systemPrompt: string | undefined,
+  privacyContext: PrivacyContext,
   modelName: string = DEFAULT_CHAT_MODEL
 ): Promise<ReadableStream<Uint8Array>> {
+  const privacy = assertPrivacyContext(privacyContext);
   const client = getOpenRouterClient();
-  const messages = normalizeMessages(messagesOrPrompt, systemPrompt);
-
-  const candidateModels = Array.from(
-    new Set([modelName, ...FALLBACK_CHAT_MODELS])
+  const messages = redactMessages(
+    normalizeMessages(messagesOrPrompt, systemPrompt),
+    privacy
   );
 
-  let lastError: unknown = null;
+  const stream = await client.chat.completions.create({
+    model: modelName,
+    messages: messages,
+    temperature: 0.2,
+    stream: true,
+  });
 
-  for (const candidate of candidateModels) {
-    try {
-      const stream = await client.chat.completions.create({
-        model: candidate,
-        messages: messages,
-        temperature: 0.2,
-        stream: true,
-      });
+  const encoder = new TextEncoder();
+  const rehydrator = privacy.createStreamRehydrator();
 
-      const encoder = new TextEncoder();
-
-      return new ReadableStream({
-        async start(controller) {
-          try {
-            for await (const chunk of stream) {
-              const content = chunk.choices[0]?.delta?.content || "";
-              if (content) {
-                controller.enqueue(encoder.encode(content));
-              }
-            }
-          } catch (streamErr) {
-            controller.error(streamErr);
-          } finally {
-            controller.close();
+  return new ReadableStream({
+    async start(controller) {
+      try {
+        for await (const chunk of stream) {
+          const content = chunk.choices[0]?.delta?.content || "";
+          if (content) {
+            const safe = rehydrator.push(content);
+            if (safe) controller.enqueue(encoder.encode(safe));
           }
-        },
-      });
-    } catch (err) {
-      lastError = err;
-      console.warn(
-        `[OpenRouter Stream] Model ${candidate} failed (rate-limited / error). Trying next fallback model...`,
-        (err as Error).message || err
-      );
-      await new Promise((res) => setTimeout(res, 500));
-    }
-  }
-
-  throw (
-    lastError ||
-    new Error(
-      "OpenRouter rate limit reached across all available fallback models. Please wait a moment and try again."
-    )
-  );
+        }
+        const tail = rehydrator.flush();
+        if (tail) controller.enqueue(encoder.encode(tail));
+        controller.close();
+      } catch (streamErr) {
+        controller.error(streamErr);
+      }
+    },
+  });
 }
 
-/**
- * Generate embeddings with automatic model fallback and parallel batching
- */
-export async function generateEmbeddings(
-  texts: string[],
-  modelName: string = DEFAULT_EMBEDDING_MODEL
-): Promise<number[][]> {
-  if (texts.length === 0) return [];
-
-  const client = getOpenRouterClient();
-
-  const candidateModels = Array.from(
-    new Set([modelName, ...FALLBACK_EMBEDDING_MODELS])
-  );
-
-  const BATCH_SIZE = 32;
-  const batches: { batch: string[]; offset: number }[] = [];
-  for (let i = 0; i < texts.length; i += BATCH_SIZE) {
-    batches.push({
-      batch: texts.slice(i, i + BATCH_SIZE),
-      offset: i,
-    });
-  }
-
-  let lastError: unknown = null;
-
-  for (const candidate of candidateModels) {
-    try {
-      const batchResults = await Promise.all(
-        batches.map(async ({ batch, offset }) => {
-          const response = await client.embeddings.create({
-            model: candidate,
-            input: batch,
-            encoding_format: "float",
-          });
-
-          return response.data
-            .sort((a, b) => a.index - b.index)
-            .map((item, idx) => ({
-              globalIndex: offset + idx,
-              embedding: item.embedding,
-            }));
-        })
-      );
-
-      const flattened = batchResults
-        .flat()
-        .sort((a, b) => a.globalIndex - b.globalIndex);
-
-      return flattened.map((item) => item.embedding);
-    } catch (err) {
-      lastError = err;
-      console.warn(
-        `[OpenRouter Embeddings] Model ${candidate} failed. Trying next fallback...`,
-        (err as Error).message || err
-      );
-      await new Promise((res) => setTimeout(res, 500));
-    }
-  }
-
-  throw lastError || new Error("All embedding models failed");
-}
-
-export { DEFAULT_CHAT_MODEL, DEFAULT_EMBEDDING_MODEL, FALLBACK_CHAT_MODELS, FALLBACK_EMBEDDING_MODELS };
+export { DEFAULT_CHAT_MODEL };

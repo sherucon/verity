@@ -6,9 +6,14 @@
     "dev": "next dev --turbopack",
     "build": "next build --turbopack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:privacy": "npx -y tsx scripts/test-privacy.ts",
+    "test:context": "npx -y tsx scripts/test-context.ts",
+    "test:e2e-local": "node scripts/e2e-local-sessions.mjs"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@phosphor-icons/react": "^2.1.10",
     "dotenv": "^17.2.2",
     "next": "^16.3.3",
     "openai": "^7.5.0",
@@ -16,6 +21,7 @@
     "react-dom": "19.1.0",
     "react-markdown": "^10.1.0",
     "react-pdf": "^10.5.0",
+    "rehydra": "^0.17.0",
     "remark-gfm": "^4.0.1",
     "unpdf": "^1.8.1"
   },

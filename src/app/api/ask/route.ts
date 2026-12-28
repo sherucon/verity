@@ -1,122 +1,171 @@
 import { NextRequest, NextResponse } from "next/server";
-import { streamChatCompletion, generateEmbeddings } from "@/lib/openrouter";
+import { streamChatCompletion } from "@/lib/openrouter";
+import { generateEmbeddings } from "@/lib/embeddings";
 import { getDocument, searchDocument } from "@/lib/vectorStore";
-import { ChatHistoryMessage, SearchResult } from "@/lib/types";
+import { ChatHistoryMessage, DocumentRecord, SearchResult } from "@/lib/types";
+import { buildPrivacyContextForRequest } from "@/lib/privacy/server";
+import {
+  buildAskContext,
+  getLocalAssistantReply,
+} from "@/lib/contextEngine";
 import OpenAI from "openai";
 
 export async function POST(request: NextRequest) {
   try {
-    const { documentText, documentId, question, history } = await request.json();
+    const {
+      documentText,
+      documentId,
+      question,
+      history,
+      privacy,
+      summary,
+    } = await request.json();
 
-    if (!question || (!documentText && !documentId)) {
+    if (
+      !question ||
+      typeof question !== "string" ||
+      (!documentText && !documentId)
+    ) {
       return NextResponse.json(
-        { error: "Missing required fields: question and documentId or documentText" },
+        {
+          error:
+            "Missing required fields: question and documentId or documentText",
+        },
         { status: 400 }
       );
     }
 
-    let relevantContext = "";
-    let sources: SearchResult[] = [];
+    const localReply = getLocalAssistantReply(question);
+    if (localReply) {
+      return new Response(localReply, {
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "X-Privacy-Engine": "local",
+        },
+      });
+    }
 
-    // 1. If documentId is available, perform semantic search over the vector store
+    let sources: SearchResult[] = [];
+    let privacySourceText = documentText || "";
+    let documentRecord: DocumentRecord | null = null;
+
+    // 1. If documentId is available, perform hybrid retrieval over the clause graph
     if (documentId) {
       const doc = getDocument(documentId);
-      if (doc && doc.chunks.length > 0) {
-        try {
-          // If follow-up question references previous context, combine recent turn with current query for vector retrieval
-          const previousTurn =
-            Array.isArray(history) && history.length > 0
-              ? history[history.length - 1]?.content || ""
-              : "";
-          const searchQuery = previousTurn
-            ? `${question} ${previousTurn.slice(0, 150)}`
-            : question;
-
-          const [queryEmbedding] = await generateEmbeddings([searchQuery]);
-          if (queryEmbedding && queryEmbedding.length > 0) {
-            sources = searchDocument(documentId, queryEmbedding, 5, 0.2);
-            if (sources.length > 0) {
-              relevantContext = sources
-                .map(
-                  (src) =>
-                    `[Chunk #${src.chunkIndex + 1}]:\n${src.text}`
-                )
-                .join("\n\n---\n\n");
-            }
-          }
-        } catch (searchError) {
-          console.warn("Vector search warning, falling back to full text:", searchError);
+      if (doc) {
+        documentRecord = doc;
+        if (doc.fullText) privacySourceText = doc.fullText;
+        else if (doc.chunks.length > 0) {
+          privacySourceText = doc.chunks.map((chunk) => chunk.text).join("\n\n");
         }
 
-        // Fallback if vector search yielded no relevant chunks
-        if (!relevantContext && doc.fullText) {
-          relevantContext = doc.fullText;
+        if (doc.chunks.length > 0) {
+          try {
+            // If follow-up question references previous context, combine recent turn with current query for retrieval
+            const previousTurn =
+              Array.isArray(history) && history.length > 0
+                ? history[history.length - 1]?.content || ""
+                : "";
+            const searchQuery = previousTurn
+              ? `${question} ${previousTurn.slice(0, 150)}`
+              : question;
+
+            let queryEmbedding: number[] | null = null;
+            try {
+              const [embedding] = await generateEmbeddings([searchQuery]);
+              queryEmbedding = embedding || null;
+            } catch (embedErr) {
+              console.warn(
+                "Query embedding warning, using lexical retrieval:",
+                embedErr
+              );
+            }
+
+            sources = searchDocument(
+              documentId,
+              searchQuery,
+              queryEmbedding,
+              5
+            );
+          } catch (searchError) {
+            console.warn(
+              "Vector search warning, falling back to full text:",
+              searchError
+            );
+          }
         }
       }
     }
 
-    // 2. Fallback to raw documentText if no context was retrieved yet
-    if (!relevantContext && documentText) {
-      relevantContext = documentText;
-    }
-
-    if (!relevantContext) {
+    if (
+      !documentRecord?.chunks?.length &&
+      !documentRecord?.fullText &&
+      !documentText
+    ) {
       return NextResponse.json(
-        { error: "Document context could not be found. Please re-upload the document." },
+        {
+          error:
+            "Document context could not be found. Please re-upload the document.",
+        },
         { status: 404 }
       );
     }
 
-    const systemPrompt = `You are a helpful legal assistant with expertise in contract and legal document analysis.
-
-DOCUMENT CONTEXT:
-${relevantContext}
-
----
-CRITICAL CITATION RULES:
-1. Whenever you state any fact, party name, obligation, fee, liability, deadline, or clause from the document, ALWAYS append an inline citation mark in the exact format [cite:N] (where N is the 1-based chunk number corresponding to the relevant excerpt above, e.g. [cite:1] or [cite:3]).
-2. Example: "Northstar Analytics, Inc. [cite:1] agrees to deliver the software within 30 days [cite:2] for a fixed fee of $10,000 [cite:3]."
-3. Place [cite:N] directly after the corresponding sentence, phrase, or clause.
-
-General Guidelines:
-- Answer the user's questions clearly, objectively, and accurately based on the document context and ongoing conversation history.
-- If the user asks a follow-up question (e.g. "tell me again", "in continuation", "who is the second party?"), use the conversation history to maintain context.
-- If the information is NOT present in the provided document context, state clearly: "Based on the provided document, this information is not mentioned."
-- If the question asks for definitive legal advice, remind the user to consult with a qualified attorney for formal counsel.`;
-
-    // Construct full multi-turn conversation messages
-    const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-      { role: "system", content: systemPrompt },
-    ];
-
-    // Append previous dialogue turns (up to the last 8 messages)
-    if (Array.isArray(history)) {
-      const recentHistory = (history as ChatHistoryMessage[]).slice(-8);
-      for (const turn of recentHistory) {
-        if (turn.role === "user" || turn.role === "assistant") {
-          messages.push({
-            role: turn.role,
-            content: turn.content,
-          });
-        }
-      }
-    }
-
-    // Append current user question
-    messages.push({
-      role: "user",
-      content: question,
+    const askContext = buildAskContext({
+      doc: documentRecord,
+      documentText,
+      sources,
+      question,
+      history: Array.isArray(history)
+        ? (history as ChatHistoryMessage[])
+        : [],
+      summary: typeof summary === "string" ? summary : undefined,
     });
 
-    const stream = await streamChatCompletion(messages);
+    if (askContext.contextChars === 0) {
+      return NextResponse.json(
+        {
+          error:
+            "Document context could not be found. Please re-upload the document.",
+        },
+        { status: 404 }
+      );
+    }
+
+    const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+      { role: "system", content: askContext.systemPrompt },
+    ];
+    for (const turn of askContext.history) {
+      messages.push({ role: turn.role, content: turn.content });
+    }
+    messages.push({ role: "user", content: question });
+
+    const { context: privacyContext, engineUsed } =
+      await buildPrivacyContextForRequest(
+        privacySourceText ||
+          documentRecord?.fullText ||
+          documentText ||
+          "",
+        privacy
+      );
+
+    const stream = await streamChatCompletion(
+      messages,
+      undefined,
+      privacyContext
+    );
 
     const headers: Record<string, string> = {
       "Content-Type": "text/plain; charset=utf-8",
       "Transfer-Encoding": "chunked",
+      "X-Privacy-Engine": engineUsed,
+      "X-Context-Mode": askContext.contextMode,
     };
 
     if (sources.length > 0) {
-      headers["X-Sources"] = Buffer.from(JSON.stringify(sources)).toString("base64");
+      headers["X-Sources"] = Buffer.from(JSON.stringify(sources)).toString(
+        "base64"
+      );
     }
 
     return new Response(stream, { headers });

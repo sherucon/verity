@@ -1,16 +1,18 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { DocumentChunk } from "@/lib/types";
+import ErrorBoundary from "./ErrorBoundary";
+import { FileTextIcon } from "./icons";
 
 // Dynamically import PDFCanvasViewer with SSR disabled since pdfjs requires browser window/canvas
 const PDFCanvasViewer = dynamic(() => import("./PDFCanvasViewer"), {
   ssr: false,
   loading: () => (
-    <div className="h-full flex flex-col items-center justify-center bg-[#171717] space-y-3">
-      <div className="animate-spin h-6 w-6 border-2 border-blue-400 border-t-transparent rounded-full"></div>
-      <span className="text-xs text-[#8F8F8F]">Initializing visual PDF canvas...</span>
+    <div className="flex h-full flex-col items-center justify-center space-y-3 bg-sidebar">
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-accent border-t-transparent" />
+      <span className="text-xs text-text-muted">Loading document viewer...</span>
     </div>
   ),
 });
@@ -24,6 +26,8 @@ interface DocumentViewerProps {
   pdfDataUrl?: string;
   activeChunkIndex: number | null;
   onClearActiveChunk?: () => void;
+  onNewDocument?: () => void;
+  onBackToChat?: () => void;
 }
 
 export default function DocumentViewer({
@@ -35,8 +39,24 @@ export default function DocumentViewer({
   pdfDataUrl,
   activeChunkIndex,
   onClearActiveChunk,
+  onNewDocument,
+  onBackToChat,
 }: DocumentViewerProps) {
   const [viewMode, setViewMode] = useState<"pdf" | "text">("pdf");
+  const [viewerKey, setViewerKey] = useState(0);
+
+  useEffect(() => {
+    if (viewMode !== "text" || activeChunkIndex === null) return;
+    const element = document.getElementById(`chunk-${activeChunkIndex}`);
+    if (!element) return;
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    element.scrollIntoView({
+      behavior: reducedMotion ? "auto" : "smooth",
+      block: "center",
+    });
+  }, [viewMode, activeChunkIndex]);
 
   // Compute active citation payload when user clicks a citation in chat
   const activeCitation = useMemo(() => {
@@ -53,73 +73,141 @@ export default function DocumentViewer({
 
   if (!documentId && !documentText && !pdfDataUrl) {
     return (
-      <div className="h-full flex flex-col items-center justify-center p-8 bg-[#171717] text-center select-none border-l border-[#424242]">
-        <div className="w-16 h-16 rounded-2xl bg-[#212121] border border-[#424242] flex items-center justify-center mb-4 shadow-sm">
-          <svg
-            className="w-8 h-8 text-[#8F8F8F]"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={1.5}
-              d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-            />
-          </svg>
+      <div className="flex h-full flex-col items-center justify-center bg-sidebar p-8 text-center">
+        <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-border bg-bg text-text-muted shadow-sm">
+          <FileTextIcon size={30} />
         </div>
-        <h3 className="text-base font-semibold text-[#ECECEC] mb-1">
-          Visual PDF Document Inspector
+        <h3 className="mb-1 text-base font-semibold text-text-main">
+          Document viewer
         </h3>
-        <p className="text-xs text-[#8F8F8F] max-w-xs leading-relaxed">
-          Upload a legal agreement on the left. The full visual PDF will render here side-by-side with real-time in-PDF citation highlights.
+        <p className="max-w-xs text-xs leading-relaxed text-text-muted">
+          Upload a legal agreement to read its pages alongside precise clause highlights.
         </p>
       </div>
     );
   }
 
   return (
-    <div className="h-full flex flex-col bg-[#171717] text-[#ECECEC] border-l border-[#424242] overflow-hidden relative">
+    <div className="relative flex h-full flex-col overflow-hidden bg-sidebar text-text-main">
       {/* If PDF data URL is available, render visual canvas viewer */}
       {pdfDataUrl && viewMode === "pdf" ? (
-        <PDFCanvasViewer
-          file={pdfDataUrl}
-          fileName={fileName}
-          totalPages={totalPages}
-          activeCitation={activeCitation}
-          onClearCitation={onClearActiveChunk}
-        />
+        <ErrorBoundary
+          key={viewerKey}
+          fallback={
+            <div className="flex h-full flex-col items-center justify-center bg-sidebar p-6 text-center">
+              <div className="w-full max-w-md rounded-card border border-danger/30 bg-surface p-6">
+                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-danger/30 bg-danger/10 text-danger">
+                  <FileTextIcon size={22} />
+                </div>
+                <h3 className="text-base font-semibold text-text-main">
+                  The document viewer ran into a problem
+                </h3>
+                <p className="mt-2 text-body leading-relaxed text-text-secondary">
+                  Your document, summary, and chat are still available. Try the
+                  viewer again or switch to the text view.
+                </p>
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setViewerKey((prev) => prev + 1)}
+                    className="inline-flex min-h-11 items-center rounded-lg bg-accent px-3 text-meta font-semibold text-accent-foreground transition-colors hover:bg-accent-strong sm:min-h-9 cursor-pointer"
+                  >
+                    Retry viewer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("text")}
+                    className="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface-elevated px-3 text-meta text-text-main transition-colors hover:bg-hover sm:min-h-9 cursor-pointer"
+                  >
+                    Open text view
+                  </button>
+                  {onNewDocument && (
+                    <button
+                      type="button"
+                      onClick={onNewDocument}
+                      className="inline-flex min-h-11 items-center rounded-lg border border-border px-3 text-meta text-text-secondary transition-colors hover:bg-hover hover:text-text-main sm:min-h-9 cursor-pointer"
+                    >
+                      New document
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          }
+        >
+          <PDFCanvasViewer
+            file={pdfDataUrl}
+            fileName={fileName}
+            totalPages={totalPages}
+            activeCitation={activeCitation}
+            onClearCitation={onClearActiveChunk}
+            onOpenTextView={() => setViewMode("text")}
+            onNewDocument={onNewDocument}
+            onBackToChat={onBackToChat}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+          />
+        </ErrorBoundary>
       ) : (
-        <div className="h-full flex flex-col bg-[#171717] overflow-hidden">
-          {/* Fallback Text View Header */}
-          <div className="px-4 py-3 border-b border-[#424242] flex items-center justify-between bg-[#171717]">
-            <span className="text-xs font-semibold text-[#ECECEC]">{fileName} (Text View)</span>
-            {pdfDataUrl && (
+        <div className="h-full flex flex-col bg-sidebar overflow-hidden">
+          {/* Text View Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-sidebar px-3 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              {onBackToChat && (
+                <button
+                  type="button"
+                  onClick={onBackToChat}
+                  className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-main lg:hidden cursor-pointer"
+                >
+                  Back to chat
+                </button>
+              )}
+              <span
+                className="min-w-0 truncate text-xs font-medium text-text-secondary"
+                title={fileName}
+              >
+                {fileName}
+              </span>
+            </div>
+            <div
+              role="group"
+              aria-label="Document view"
+              className="inline-flex rounded-lg border border-border bg-bg p-0.5 text-meta"
+            >
               <button
                 type="button"
-                onClick={() => setViewMode("pdf")}
-                className="text-xs px-2.5 py-1 bg-[#2F2F2F] hover:bg-[#343434] text-[#ECECEC] rounded-md border border-[#424242] cursor-pointer"
+                onClick={() => pdfDataUrl && setViewMode("pdf")}
+                disabled={!pdfDataUrl}
+                aria-pressed={false}
+                className="inline-flex min-h-11 items-center rounded-md px-2.5 text-text-secondary transition-colors hover:text-text-main disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-7 cursor-pointer"
               >
-                Switch to Visual PDF
+                PDF
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => setViewMode("text")}
+                aria-pressed={true}
+                className="inline-flex min-h-11 items-center rounded-md bg-surface px-2.5 text-text-main transition-colors sm:min-h-7 cursor-pointer"
+              >
+                Text
+              </button>
+            </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-6 space-y-4 max-w-3xl mx-auto">
+          <div className="scroll-area flex-1 overflow-y-auto p-6 space-y-4 max-w-3xl mx-auto">
             {chunks.map((chunk) => {
               const isHighlighted = activeChunkIndex === chunk.chunkIndex;
               return (
                 <div
                   key={chunk.id || `chunk-${chunk.chunkIndex}`}
                   id={`chunk-${chunk.chunkIndex}`}
-                  className={`rounded-xl p-4 transition-all duration-500 ${
+                  className={`rounded-xl border p-4 transition-colors ${
                     isHighlighted
-                      ? "bg-[#2F2F2F] border-l-4 border-amber-400 ring-2 ring-amber-400/40 shadow-xl"
-                      : "bg-[#212121]/60 hover:bg-[#212121] border border-transparent hover:border-[#424242]/70"
+                      ? "border-evidence-line bg-surface"
+                      : "border-transparent bg-bg/60 hover:border-border/70 hover:bg-bg"
                   }`}
                 >
-                  <p className="text-sm text-[#ECECEC] whitespace-pre-wrap leading-relaxed select-text font-sans">
+                  <p className="text-sm text-text-main whitespace-pre-wrap leading-relaxed select-text font-sans">
                     {chunk.text}
                   </p>
                 </div>

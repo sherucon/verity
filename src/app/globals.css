@@ -1,16 +1,38 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #212121;
-  --sidebar: #171717;
-  --surface: #2F2F2F;
-  --surface-elevated: #303030;
-  --hover: #343434;
-  --border: #424242;
+  --bg: #ffffff;
+  --sidebar: #f7f7f4;
+  --surface: #f5f5f1;
+  --surface-elevated: #ffffff;
+  --hover: #ecece7;
+  --border: #e6e4de;
+  --border-strong: #c9c6bd;
+  --text: #1f2421;
+  --text-secondary: #47504a;
+  --text-muted: #5f6b64;
+  --accent: #0c755b;
+  --accent-strong: #095f4a;
+  --accent-foreground: #ffffff;
+  --ring: #0c755b;
+  --danger: #b42318;
+  --info: #2563eb;
+  --paper: #ffffff;
+  --overlay: rgba(20, 30, 25, 0.32);
+  --selection-bg: rgba(12, 117, 91, 0.18);
+  --scrollbar: #d5d3cb;
+  --scrollbar-hover: #a9a79f;
+  --evidence: #92600f;
+  --evidence-line: rgba(146, 96, 15, 0.28);
+  --evidence-mark: rgba(250, 204, 21, 0.5);
+  --evidence-glow: rgba(202, 138, 4, 0.18);
+  --search-mark: rgba(96, 165, 250, 0.35);
+  --search-mark-active: rgba(59, 130, 246, 0.55);
+  --search-accent: #2563eb;
 
-  --text: #ECECEC;
-  --text-secondary: #B4B4B4;
-  --text-muted: #8F8F8F;
+  --spring-soft: linear(0, 0.102, 0.31, 0.527, 0.708, 0.842, 0.93, 0.982, 1.008, 1.018, 1.02, 1.017, 1.012, 1.008, 1.005, 1.002, 1.001, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+  --spring-snappy: linear(0, 0.152, 0.451, 0.74, 0.945, 1.057, 1.094, 1.086, 1.059, 1.031, 1.009, 0.996, 0.991, 0.991, 0.994, 0.997, 0.999, 1, 1.001, 1.001, 1.001, 1, 1, 1, 1, 1, 1, 1);
+  --spring-bouncy: linear(0, 0.113, 0.371, 0.664, 0.919, 1.096, 1.186, 1.204, 1.172, 1.116, 1.057, 1.007, 0.975, 0.96, 0.959, 0.967, 0.979, 0.991, 1, 1.006, 1.009, 1.008, 1.006, 1.004, 1.001, 1, 0.999, 1);
 }
 
 @theme inline {
@@ -20,13 +42,35 @@
   --color-surface-elevated: var(--surface-elevated);
   --color-hover: var(--hover);
   --color-border: var(--border);
-
+  --color-border-strong: var(--border-strong);
   --color-text-main: var(--text);
   --color-text-secondary: var(--text-secondary);
   --color-text-muted: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+  --color-paper: var(--paper);
+  --color-overlay: var(--overlay);
+  --color-evidence: var(--evidence);
+  --color-evidence-line: var(--evidence-line);
 
   --font-sans: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: var(--font-geist-mono), monospace;
+  --font-serif: var(--font-eb-garamond), Georgia, "Times New Roman", serif;
+
+  --text-meta: 0.75rem;
+  --text-meta--line-height: 1.4;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.55;
+  --text-chat: 0.9375rem;
+  --text-chat--line-height: 1.75;
+
+  --radius-control: 0.625rem;
+  --radius-card: 1rem;
+  --shadow-card: 0 8px 24px rgba(24, 38, 30, 0.08), 0 1px 2px rgba(24, 38, 30, 0.04);
+  --shadow-modal: 0 24px 64px rgba(24, 38, 30, 0.18);
 }
 
 body {
@@ -38,24 +82,280 @@ body {
   overflow: hidden;
 }
 
-/* Hide scrollbars globally across Chrome, Safari, Opera, Edge, and Firefox while keeping scroll functionality */
-* {
-  scrollbar-width: none !important; /* Firefox */
-  -ms-overflow-style: none !important; /* IE and Edge */
+::selection {
+  background: var(--selection-bg);
+  color: var(--text);
 }
 
-*::-webkit-scrollbar {
-  display: none !important; /* Chrome, Safari, Opera */
-  width: 0 !important;
-  height: 0 !important;
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
-/* Realistic In-PDF Text Layer Highlighter Pen */
-.react-pdf__Page__textContent mark {
-  background-color: rgba(254, 224, 62, 0.55) !important;
-  border-bottom: 2px solid #f59e0b !important;
+button:not(:disabled) {
+  transition:
+    transform 220ms var(--spring-snappy),
+    background-color 280ms var(--spring-soft),
+    border-color 280ms var(--spring-soft),
+    color 280ms var(--spring-soft),
+    opacity 220ms var(--spring-soft),
+    box-shadow 280ms var(--spring-soft);
+}
+
+button:not(:disabled):not(.citation-chip):active {
+  transform: scale(0.96);
+}
+
+.citation-chip:active {
+  transform: none !important;
+}
+
+input,
+textarea {
+  transition:
+    border-color 280ms var(--spring-soft),
+    background-color 280ms var(--spring-soft),
+    box-shadow 280ms var(--spring-soft);
+}
+
+.sidebar-spring {
+  /* Width changes snap so the split layout does not animate layout thrash. */
+}
+
+.spring-knob {
+  transition:
+    transform 420ms var(--spring-bouncy),
+    background-color 280ms var(--spring-soft);
+}
+
+.sidebar-label {
+  transition:
+    opacity 220ms var(--spring-soft),
+    transform 320ms var(--spring-snappy);
+}
+
+.message-enter {
+  animation: message-in 520ms var(--spring-bouncy) both;
+}
+
+.session-item-enter {
+  animation: item-in 420ms var(--spring-snappy) both;
+}
+
+.modal-overlay-enter {
+  animation: overlay-in 280ms var(--spring-soft) both;
+}
+
+.modal-enter {
+  animation: modal-in 500ms var(--spring-bouncy) both;
+}
+
+.viewer-enter {
+  animation: viewer-in 560ms var(--spring-soft) both;
+}
+
+.page-enter {
+  animation: page-in 520ms var(--spring-soft) both;
+}
+
+.title-enter {
+  animation: title-in 420ms var(--spring-snappy) both;
+}
+
+.badge-enter {
+  animation: badge-in 420ms var(--spring-bouncy) both;
+}
+
+.typing-dot {
+  animation: dot-bounce 1100ms var(--spring-bouncy) infinite;
+}
+
+@keyframes message-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes item-in {
+  from {
+    opacity: 0;
+    transform: translateX(-10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes viewer-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes title-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes badge-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes dot-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-5px);
+    opacity: 1;
+  }
+}
+
+.scroll-area {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+.scroll-area:hover,
+.scroll-area:focus-within {
+  scrollbar-color: var(--scrollbar-hover) transparent;
+}
+
+.scroll-area::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.scroll-area::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scroll-area::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+}
+
+.scroll-area:hover::-webkit-scrollbar-thumb,
+.scroll-area:focus-within::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-hover);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.scroll-area::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-hover);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* Realistic in-PDF citation highlight pen */
+.react-pdf__Page__textContent mark.citation-hit {
+  background-color: var(--evidence-mark) !important;
+  border-bottom: 2px solid var(--evidence) !important;
   border-radius: 2px !important;
   color: transparent !important;
-  box-shadow: 0 0 6px rgba(245, 158, 11, 0.45) !important;
-  transition: all 0.3s ease-in-out;
+  box-shadow: 0 0 6px var(--evidence-glow) !important;
+  transition: background-color 0.25s ease-in-out;
+}
+
+.react-pdf__Page__textContent mark.search-hit {
+  background-color: var(--search-mark) !important;
+  border-bottom: 2px solid var(--search-accent) !important;
+  border-radius: 2px !important;
+  color: transparent !important;
+  box-shadow: none !important;
+}
+
+.react-pdf__Page__textContent mark.search-hit-active {
+  background-color: var(--search-mark-active) !important;
+  border-bottom-color: var(--search-accent) !important;
+  box-shadow: 0 0 0 2px var(--search-mark) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .typing-dot,
+  .stream-cursor {
+    animation: none !important;
+    opacity: 0.75;
+  }
+}
+
+.help-kbd {
+  display: inline-block;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 0.375rem;
+  padding: 0.05rem 0.4rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text);
 }

@@ -1,6 +1,8 @@
 "use client";
 
 import { Component, ErrorInfo, ReactNode } from "react";
+import Link from "next/link";
+import { FileTextIcon } from "./icons";
 
 interface Props {
   children: ReactNode;
@@ -32,41 +34,39 @@ class ErrorBoundary extends Component<Props, State> {
       }
 
       return (
-        <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-8 max-w-md w-full text-center">
-            <div className="mx-auto w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mb-4">
-              <svg
-                className="w-8 h-8 text-red-600"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"
-                />
-              </svg>
+        <div className="flex min-h-dvh items-center justify-center bg-bg p-4 text-text-main">
+          <div className="w-full max-w-md rounded-card border border-border bg-surface-elevated p-8 text-center shadow-modal">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-danger/30 bg-danger/10 text-danger">
+              <FileTextIcon size={24} />
             </div>
-            <h2 className="text-lg font-semibold text-gray-900 mb-2">
+            <h2 className="mb-2 text-lg font-semibold text-text-main">
               Something went wrong
             </h2>
-            <p className="text-gray-600 mb-6">
-              An unexpected error occurred. Please refresh the page and try again.
+            <p className="mb-6 text-body text-text-secondary">
+              An unexpected error occurred in the workspace. Your local sessions
+              are still stored in this browser.
             </p>
-            <button
-              onClick={() => window.location.reload()}
-              className="bg-blue-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-blue-700 transition-colors"
-            >
-              Refresh Page
-            </button>
+            <div className="flex flex-col justify-center gap-2 sm:flex-row">
+              <Link
+                href="/"
+                className="inline-flex items-center justify-center rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-foreground transition-colors hover:bg-accent-strong"
+              >
+                Back to new chat
+              </Link>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center justify-center rounded-xl border border-border bg-surface-elevated px-5 py-2.5 text-sm font-medium text-text-main transition-colors hover:bg-hover cursor-pointer"
+              >
+                Reload
+              </button>
+            </div>
             {process.env.NODE_ENV === "development" && this.state.error && (
               <details className="mt-4 text-left">
-                <summary className="text-sm text-gray-500 cursor-pointer">
-                  Error Details (Development)
+                <summary className="cursor-pointer text-sm text-text-muted">
+                  Error details (development)
                 </summary>
-                <pre className="mt-2 text-xs text-red-600 bg-red-50 p-2 rounded overflow-x-auto">
+                <pre className="mt-2 overflow-x-auto rounded-lg border border-border bg-bg p-2 text-xs text-danger">
                   {this.state.error.toString()}
                 </pre>
               </details>
