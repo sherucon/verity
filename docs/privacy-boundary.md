@@ -8,7 +8,7 @@ These stay on the user's machine and never leave it:
 
 - Uploaded PDF bytes, extracted text, clause graph, chunk metadata, and embeddings.
 - PDF parsing and clause extraction (`unpdf`), embedding generation (`Xenova/all-MiniLM-L6-v2` via Transformers.js), and vector retrieval.
-- Session data stored in browser IndexedDB (`verity-local`): PDF bytes, extracted text, chunks, summary, chat messages, active citation, privacy settings, and entity map-derived preview state.
+- Session data stored in browser IndexedDB (`verity-local`): PDF bytes, extracted text, chunks, chat messages, active citation, privacy settings, and entity map-derived preview state.
 - PDF rendering assets: pdf.js worker is served from `/pdf.worker.min.mjs` in the app itself.
 
 ## Outbound Network Calls

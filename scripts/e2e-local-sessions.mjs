@@ -161,7 +161,7 @@ async function main() {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  await send("Page.navigate", { url: BASE_URL });
+  await send("Page.navigate", { url: `${BASE_URL}/new` });
   await waitFor(
     () =>
       evalJs(
