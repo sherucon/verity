@@ -14,6 +14,7 @@ import {
   SidebarOpenIcon,
   SidebarClosedIcon,
 } from "./icons";
+import BrandMark from "./landing/BrandMark";
 
 interface AppSidebarProps {
   sessions: LocalSessionSummary[];
@@ -119,13 +120,16 @@ export default function AppSidebar({
       className={`relative z-20 flex h-full shrink-0 flex-col overflow-hidden border-r border-border bg-sidebar ${
         open
           ? "max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:shadow-modal"
-          : "max-lg:static"
+          : "max-lg:hidden"
       }`}
     >
       <div className="flex h-14 shrink-0 items-center justify-between px-2.5">
         {open && (
-          <span className="cursor-default select-none pl-1 text-[17px] font-semibold tracking-tight text-text-main">
-            Verity
+          <span className="flex min-w-0 cursor-default select-none items-center gap-2 pl-1">
+            <BrandMark size={21} className="shrink-0 text-accent" />
+            <span className="font-serif text-[24px] font-medium leading-none tracking-tight text-text-main">
+              Verity
+            </span>
           </span>
         )}
         <button

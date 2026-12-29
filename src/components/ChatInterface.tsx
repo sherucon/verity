@@ -32,6 +32,7 @@ import LegalMarkdown from "./LegalMarkdown";
 import SourcesDropdown from "./SourcesDropdown";
 import SpringReveal from "./SpringReveal";
 import VerityAvatar from "./VerityAvatar";
+import BrandMark from "./landing/BrandMark";
 import {
   ArrowUpIcon,
   CheckIcon,
@@ -455,6 +456,12 @@ export default function ChatInterface({
       {!isLoaded ? (
         <div className="scroll-area flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 pb-12 pt-36 lg:pt-16">
           <div className="message-enter w-full max-w-2xl text-center">
+            <div className="mb-5 flex items-center justify-center gap-2.5">
+              <BrandMark size={25} className="text-accent" />
+              <span className="font-serif text-[28px] font-medium leading-none tracking-tight text-text-main">
+                Verity
+              </span>
+            </div>
             <h1 className="font-serif text-3xl font-medium tracking-tight text-text-main sm:text-[32px]">
               What would you like to review today?
             </h1>

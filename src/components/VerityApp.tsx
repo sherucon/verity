@@ -12,6 +12,7 @@ import {
   MessageSquareIcon,
   PanelRightIcon,
   ShieldIcon,
+  SidebarClosedIcon,
   XIcon,
 } from "@/components/icons";
 import {
@@ -1079,6 +1080,17 @@ export default function VerityApp({
           >
           <header className="floating-chrome-top pointer-events-none absolute inset-x-0 top-0 z-30 px-4 pb-5 pt-3 sm:px-5">
             <div className="pointer-events-auto flex min-h-11 items-center gap-2 lg:min-h-8">
+              {!sidebarOpen && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(true)}
+                  aria-label="Expand sidebar"
+                  title="Expand sidebar"
+                  className="-ml-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-hover hover:text-text-main lg:hidden cursor-pointer"
+                >
+                  <SidebarClosedIcon size={20} />
+                </button>
+              )}
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-2">
                   <h1
