@@ -1,5 +1,5 @@
-import VerityApp from "@/components/VerityApp";
+import { redirect } from "next/navigation";
 
 export default function HomePage() {
-  return <VerityApp initialSessionId={null} />;
+  redirect("/new");
 }

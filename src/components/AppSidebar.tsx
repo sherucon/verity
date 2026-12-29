@@ -1,25 +1,24 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { animated, useReducedMotion, useSpring } from "@react-spring/web";
 import { LocalSessionSummary } from "@/lib/types";
 import {
   CheckIcon,
-  LockIcon,
+  MoreIcon,
   PencilIcon,
   PlusIcon,
-  ShieldIcon,
   MessageSquareIcon,
   TrashIcon,
   XIcon,
-  PanelLeftIcon,
+  SidebarOpenIcon,
+  SidebarClosedIcon,
 } from "./icons";
 
 interface AppSidebarProps {
   sessions: LocalSessionSummary[];
   currentSessionId: string | null;
   open: boolean;
-  documentLoaded: boolean;
-  privacyEntityCount: number;
   storageWarning?: string;
   onToggle: () => void;
   onNewChat: () => void;
@@ -27,15 +26,12 @@ interface AppSidebarProps {
   onRename: (id: string, title: string) => void | Promise<void>;
   onDelete: (id: string) => void | Promise<void>;
   onClearAll: () => void | Promise<void>;
-  onOpenPrivacy: () => void;
 }
 
 export default function AppSidebar({
   sessions,
   currentSessionId,
   open,
-  documentLoaded,
-  privacyEntityCount,
   storageWarning,
   onToggle,
   onNewChat,
@@ -43,10 +39,49 @@ export default function AppSidebar({
   onRename,
   onDelete,
   onClearAll,
-  onOpenPrivacy,
 }: AppSidebarProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
+  const [hoveredSession, setHoveredSession] = useState<{
+    title: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const [menuSession, setMenuSession] = useState<{
+    id: string;
+    title: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuSession) return;
+    const close = () => setMenuSession(null);
+    const onMouseDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (menuRef.current?.contains(target)) return;
+      if (target?.closest("[data-session-menu-trigger]")) return;
+      close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", close);
+    };
+  }, [menuSession]);
+  const reducedMotion = useReducedMotion();
+  const sidebarSpring = useSpring({
+    width: open ? 272 : 56,
+    config: { tension: 280, friction: 28, mass: 0.9 },
+    immediate: Boolean(reducedMotion),
+  });
 
   const startRename = (session: LocalSessionSummary) => {
     setEditingId(session.id);
@@ -66,11 +101,22 @@ export default function AppSidebar({
         : "pointer-events-none max-w-0 -translate-x-2 opacity-0"
     }`;
 
+  const showTooltip = (element: HTMLElement, title: string) => {
+    if (open) return;
+    const rect = element.getBoundingClientRect();
+    setHoveredSession({
+      title,
+      top: rect.top + rect.height / 2,
+      left: rect.right + 8,
+    });
+  };
+
   return (
-    <aside
+    <>
+    <animated.aside
       aria-label="Sessions sidebar"
-      style={{ width: open ? 272 : 56 }}
-      className={`sidebar-spring relative z-20 flex h-full shrink-0 flex-col overflow-hidden border-r border-border bg-sidebar ${
+      style={{ width: sidebarSpring.width }}
+      className={`relative z-20 flex h-full shrink-0 flex-col overflow-hidden border-r border-border bg-sidebar ${
         open
           ? "max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:shadow-modal"
           : "max-lg:static"
@@ -91,13 +137,11 @@ export default function AppSidebar({
             open ? "" : "mx-auto"
           }`}
         >
-          <PanelLeftIcon
-            size={18}
-            style={{
-              transform: open ? "rotate(0deg)" : "rotate(180deg)",
-              transition: "transform 380ms var(--spring-snappy)",
-            }}
-          />
+          {open ? (
+            <SidebarOpenIcon size={20} />
+          ) : (
+            <SidebarClosedIcon size={20} />
+          )}
         </button>
       </div>
 
@@ -127,7 +171,13 @@ export default function AppSidebar({
         <div className="h-2 shrink-0" />
       )}
 
-      <div className="scroll-area min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2.5 pb-2">
+      <div
+        onScroll={() => {
+          setHoveredSession(null);
+          setMenuSession(null);
+        }}
+        className="scroll-area min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2.5 pb-36"
+      >
         {sessions.length === 0 ? (
           open ? (
             <p className="px-2.5 py-3 text-xs leading-relaxed text-text-muted">
@@ -190,8 +240,20 @@ export default function AppSidebar({
                       <button
                         type="button"
                         onClick={() => onOpen(session.id)}
-                        title={session.title}
+                        title={open ? session.title : undefined}
                         aria-label={session.title}
+                        onMouseEnter={(event) =>
+                          showTooltip(event.currentTarget, session.title)
+                        }
+                        onMouseLeave={() => {
+                          if (!open) setHoveredSession(null);
+                        }}
+                        onFocus={(event) =>
+                          showTooltip(event.currentTarget, session.title)
+                        }
+                        onBlur={() => {
+                          if (!open) setHoveredSession(null);
+                        }}
                         className={`flex min-w-0 flex-1 items-center py-2 text-left text-[13px] cursor-pointer ${
                           open ? "gap-2.5 px-2.5" : "justify-center px-0"
                         }`}
@@ -214,32 +276,44 @@ export default function AppSidebar({
                         </span>
                       </button>
                       {open && (
-                        <div className="pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-hover pl-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 max-lg:pointer-events-auto max-lg:opacity-100">
-                          <button
-                            type="button"
-                            onClick={() => startRename(session)}
-                            aria-label={`Rename ${session.title}`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-surface hover:text-text-main cursor-pointer"
-                          >
-                            <PencilIcon size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `Delete "${session.title}" from this browser? This cannot be undone.`
-                                )
-                              ) {
-                                void onDelete(session.id);
-                              }
-                            }}
-                            aria-label={`Delete ${session.title}`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-surface hover:text-danger cursor-pointer"
-                          >
-                            <TrashIcon size={14} />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          data-session-menu-trigger
+                          aria-label={`Session options for ${session.title}`}
+                          aria-haspopup="menu"
+                          aria-expanded={menuSession?.id === session.id}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            const rect =
+                              event.currentTarget.getBoundingClientRect();
+                            setMenuSession((prev) =>
+                              prev?.id === session.id
+                                ? null
+                                : {
+                                    id: session.id,
+                                    title: session.title,
+                                    top: Math.min(
+                                      rect.bottom + 4,
+                                      window.innerHeight - 110
+                                    ),
+                                    left: Math.max(
+                                      8,
+                                      Math.min(
+                                        rect.right - 160,
+                                        window.innerWidth - 168
+                                      )
+                                    ),
+                                  }
+                            );
+                          }}
+                          className={`mr-1.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-text-muted transition-opacity hover:bg-surface hover:text-text-main max-lg:opacity-100 cursor-pointer ${
+                            menuSession?.id === session.id
+                              ? "opacity-100"
+                              : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
+                          }`}
+                        >
+                          <MoreIcon size={16} />
+                        </button>
                       )}
                     </>
                   )}
@@ -250,44 +324,18 @@ export default function AppSidebar({
         )}
       </div>
 
-      <div className="shrink-0 space-y-2 border-t border-border px-2.5 py-3">
-        {storageWarning && open && (
-          <p className="rounded-md border border-evidence-line bg-evidence/10 px-2 py-1.5 text-meta leading-snug text-evidence">
-            {storageWarning}
-          </p>
-        )}
-
-        {documentLoaded && (
-          <button
-            type="button"
-            onClick={onOpenPrivacy}
-            aria-label="Privacy preview"
-            title="Privacy preview"
-            className={`flex w-full items-center rounded-lg py-1.5 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-main cursor-pointer ${
-              open ? "justify-between px-2" : "justify-center px-0"
-            }`}
-          >
-            <span className={`flex items-center ${open ? "gap-2" : ""}`}>
-              <ShieldIcon size={15} className="shrink-0 text-accent" />
-              <span className={labelClass(open)}>Privacy preview</span>
-            </span>
-            {open && privacyEntityCount > 0 && (
-              <span className="rounded-full border border-border bg-surface px-1.5 py-0.5 font-mono text-meta text-text-muted">
-                {privacyEntityCount}
-              </span>
+      {open && (
+        <div className="floating-fade-bottom sidebar-fade pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-10">
+          <div className="pointer-events-auto space-y-2 px-2.5 pb-3">
+            {storageWarning && (
+              <p className="rounded-md border border-evidence-line bg-evidence/10 px-2 py-1.5 text-meta leading-snug text-evidence">
+                {storageWarning}
+              </p>
             )}
-          </button>
-        )}
-
-        {open ? (
-          <>
-            <div className="flex items-start gap-2 px-2 text-meta leading-snug text-text-muted">
-              <LockIcon size={13} className="mt-0.5 shrink-0" />
-              <span>
-                Files stay in this browser. Only redacted text is sent for AI
-                analysis.
-              </span>
-            </div>
+            <p className="px-2 text-meta leading-snug text-text-muted">
+              Files stay in this browser. Only text with private details hidden
+              is sent for AI analysis.
+            </p>
             {sessions.length > 0 && (
               <button
                 type="button"
@@ -305,16 +353,61 @@ export default function AppSidebar({
                 Clear local data
               </button>
             )}
-          </>
-        ) : (
-          <div
-            className="flex justify-center py-1 text-text-muted"
-            title="Files stay in this browser. Only redacted text is sent for AI analysis."
-          >
-            <LockIcon size={14} />
           </div>
-        )}
+        </div>
+      )}
+    </animated.aside>
+    {!open && hoveredSession && (
+      <div
+        role="tooltip"
+        style={{ top: hoveredSession.top, left: hoveredSession.left }}
+        className="badge-enter pointer-events-none fixed z-50 max-w-[280px] -translate-y-1/2 truncate rounded-full border border-border bg-surface-elevated px-3 py-1 text-meta text-text-main shadow-card"
+      >
+        {hoveredSession.title}
       </div>
-    </aside>
+    )}
+    {menuSession && (
+      <div
+        ref={menuRef}
+        role="menu"
+        aria-label={`Options for ${menuSession.title}`}
+        style={{ top: menuSession.top, left: menuSession.left }}
+        className="badge-enter fixed z-50 w-40 rounded-xl border border-border bg-surface-elevated p-1.5 shadow-modal"
+      >
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            const session = sessions.find((item) => item.id === menuSession.id);
+            setMenuSession(null);
+            if (session) startRename(session);
+          }}
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-meta text-text-main transition-colors hover:bg-hover cursor-pointer"
+        >
+          <PencilIcon size={14} />
+          Edit session name
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            const target = menuSession;
+            setMenuSession(null);
+            if (
+              window.confirm(
+                `Delete "${target.title}" from this browser? This cannot be undone.`
+              )
+            ) {
+              void onDelete(target.id);
+            }
+          }}
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-meta text-danger transition-colors hover:bg-danger/10 cursor-pointer"
+        >
+          <TrashIcon size={14} />
+          Delete session
+        </button>
+      </div>
+    )}
+    </>
   );
 }

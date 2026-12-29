@@ -32,7 +32,6 @@ const EMPTY_RANGES: HighlightRanges = {};
 
 interface PDFCanvasViewerProps {
   file: string; // URL, object URL, or base64
-  fileName?: string;
   totalPages?: number;
   activeCitation?: {
     chunkIndex: number;
@@ -49,7 +48,6 @@ interface PDFCanvasViewerProps {
 
 export default function PDFCanvasViewer({
   file,
-  fileName,
   totalPages = 1,
   activeCitation,
   onClearCitation,
@@ -105,8 +103,16 @@ export default function PDFCanvasViewer({
       : EMPTY_RANGES;
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const documentWrapperRef = useRef<HTMLDivElement>(null);
+  const [toolbarHeight, setToolbarHeight] = useState(64);
   const userZoomedRef = useRef(false);
   const scaleRef = useRef(scale);
+  const onClearCitationRef = useRef(onClearCitation);
+
+  useEffect(() => {
+    onClearCitationRef.current = onClearCitation;
+  }, [onClearCitation]);
 
   useEffect(() => {
     scaleRef.current = scale;
@@ -118,16 +124,85 @@ export default function PDFCanvasViewer({
     const clampScale = (value: number) =>
       Math.min(2.5, Math.max(0.5, Math.round(value * 100) / 100));
 
+    interface ZoomGesture {
+      baseScale: number;
+      ratio: number;
+      originX: number;
+      originY: number;
+    }
+
+    let wheelGesture: ZoomGesture | null = null;
+    let wheelCommitTimer: number | null = null;
+    let pinchGesture: ZoomGesture | null = null;
+    let pinchStartDistance = 0;
+    let pinchStartCenter = { x: 0, y: 0 };
+
+    const resetWrapperTransform = () => {
+      const wrapper = documentWrapperRef.current;
+      if (!wrapper) return;
+      wrapper.style.transform = "";
+      wrapper.style.transformOrigin = "";
+      wrapper.style.willChange = "";
+    };
+
+    const originFromPoint = (clientX: number, clientY: number) => {
+      const wrapper = documentWrapperRef.current;
+      if (!wrapper) return { originX: 0, originY: 0 };
+      const rect = wrapper.getBoundingClientRect();
+      return {
+        originX: Math.max(0, Math.min(rect.width, clientX - rect.left)),
+        originY: Math.max(0, Math.min(rect.height, clientY - rect.top)),
+      };
+    };
+
+    const applyPreview = (gesture: ZoomGesture) => {
+      const wrapper = documentWrapperRef.current;
+      if (!wrapper) return;
+      wrapper.style.transformOrigin = `${gesture.originX}px ${gesture.originY}px`;
+      wrapper.style.transform = `scale(${gesture.ratio})`;
+      wrapper.style.willChange = "transform";
+    };
+
+    const clampRatio = (gesture: ZoomGesture, ratio: number) => {
+      const minRatio = 0.5 / gesture.baseScale;
+      const maxRatio = 2.5 / gesture.baseScale;
+      return Math.min(maxRatio, Math.max(minRatio, ratio));
+    };
+
+    const commitZoom = (gesture: ZoomGesture | null) => {
+      resetWrapperTransform();
+      if (!gesture) return;
+      if (Math.abs(gesture.ratio - 1) > 0.001) {
+        userZoomedRef.current = true;
+        setScale(clampScale(gesture.baseScale * gesture.ratio));
+      }
+    };
+
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey) return;
       event.preventDefault();
-      userZoomedRef.current = true;
+      if (event.deltaY === 0) return;
+      if (!wheelGesture) {
+        const origin = originFromPoint(event.clientX, event.clientY);
+        wheelGesture = {
+          baseScale: scaleRef.current,
+          ratio: 1,
+          originX: origin.originX,
+          originY: origin.originY,
+        };
+      }
       const factor = Math.exp(-event.deltaY * 0.003);
-      setScale((prev) => clampScale(prev * factor));
+      wheelGesture.ratio = clampRatio(wheelGesture, wheelGesture.ratio * factor);
+      applyPreview(wheelGesture);
+      if (wheelCommitTimer !== null) window.clearTimeout(wheelCommitTimer);
+      wheelCommitTimer = window.setTimeout(() => {
+        wheelCommitTimer = null;
+        const gesture = wheelGesture;
+        wheelGesture = null;
+        commitZoom(gesture);
+      }, 140);
     };
 
-    let pinchStartDistance = 0;
-    let pinchStartScale = 1;
     const touchDistance = (touches: TouchList) => {
       const first = touches[0];
       const second = touches[1];
@@ -136,21 +211,42 @@ export default function PDFCanvasViewer({
         first.clientY - second.clientY
       );
     };
+
     const onTouchStart = (event: TouchEvent) => {
-      if (event.touches.length === 2) {
-        pinchStartDistance = touchDistance(event.touches);
-        pinchStartScale = scaleRef.current;
-      }
+      if (event.touches.length !== 2) return;
+      const first = event.touches[0];
+      const second = event.touches[1];
+      pinchStartDistance = touchDistance(event.touches);
+      pinchStartCenter = {
+        x: (first.clientX + second.clientX) / 2,
+        y: (first.clientY + second.clientY) / 2,
+      };
+      const origin = originFromPoint(pinchStartCenter.x, pinchStartCenter.y);
+      pinchGesture = {
+        baseScale: scaleRef.current,
+        ratio: 1,
+        originX: origin.originX,
+        originY: origin.originY,
+      };
+      element.style.touchAction = "none";
     };
+
     const onTouchMove = (event: TouchEvent) => {
-      if (event.touches.length !== 2 || pinchStartDistance <= 0) return;
+      if (event.touches.length !== 2 || !pinchGesture) return;
       event.preventDefault();
-      userZoomedRef.current = true;
+      if (pinchStartDistance <= 0) return;
       const ratio = touchDistance(event.touches) / pinchStartDistance;
-      setScale(clampScale(pinchStartScale * ratio));
+      pinchGesture.ratio = clampRatio(pinchGesture, ratio);
+      applyPreview(pinchGesture);
     };
+
     const onTouchEnd = (event: TouchEvent) => {
-      if (event.touches.length < 2) pinchStartDistance = 0;
+      if (event.touches.length >= 2 || !pinchGesture) return;
+      const gesture = pinchGesture;
+      pinchGesture = null;
+      pinchStartDistance = 0;
+      element.style.touchAction = "pan-x pan-y";
+      commitZoom(gesture);
     };
 
     element.addEventListener("wheel", onWheel, { passive: false });
@@ -159,11 +255,38 @@ export default function PDFCanvasViewer({
     element.addEventListener("touchend", onTouchEnd, { passive: true });
     element.addEventListener("touchcancel", onTouchEnd, { passive: true });
     return () => {
+      if (wheelCommitTimer !== null) window.clearTimeout(wheelCommitTimer);
       element.removeEventListener("wheel", onWheel);
       element.removeEventListener("touchstart", onTouchStart);
       element.removeEventListener("touchmove", onTouchMove);
       element.removeEventListener("touchend", onTouchEnd);
       element.removeEventListener("touchcancel", onTouchEnd);
+      element.style.touchAction = "pan-x pan-y";
+      resetWrapperTransform();
+    };
+  }, []);
+
+  useEffect(() => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar) return;
+    let frame = 0;
+    const update = () => {
+      const next = Math.round(toolbar.getBoundingClientRect().height);
+      setToolbarHeight((prev) => (prev === next ? prev : next));
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(update);
+    };
+    schedule();
+    if (typeof ResizeObserver === "undefined") {
+      return () => cancelAnimationFrame(frame);
+    }
+    const observer = new ResizeObserver(schedule);
+    observer.observe(toolbar);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
     };
   }, []);
 
@@ -261,8 +384,13 @@ export default function PDFCanvasViewer({
         });
     }
 
+    const autoClearTimer = window.setTimeout(() => {
+      if (!cancelled) onClearCitationRef.current?.();
+    }, 3000);
+
     return () => {
       cancelled = true;
+      window.clearTimeout(autoClearTimer);
     };
   }, [activeCitation, pdfDoc]);
 
@@ -460,17 +588,13 @@ export default function PDFCanvasViewer({
         event.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
-      } else if (event.key === "Escape") {
-        if (searchQuery) {
-          setSearchQuery("");
-        } else if (activeCitation && onClearCitation) {
-          onClearCitation();
-        }
+      } else if (event.key === "Escape" && searchQuery) {
+        setSearchQuery("");
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [searchQuery, activeCitation, onClearCitation]);
+  }, [searchQuery]);
 
   const totalSearchMatches = searchState?.matches.length ?? 0;
   const searchActive = searchQuery.trim().length >= 2;
@@ -609,51 +733,48 @@ export default function PDFCanvasViewer({
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-sidebar text-text-main">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-bg text-text-main">
+      {/* Main Canvas Scroll Area */}
+      <div
+        ref={containerRef}
+        style={{ touchAction: "pan-x pan-y" }}
+        onScroll={handleViewerScroll}
+        className="scroll-area flex-1 overflow-auto bg-bg"
+      >
       {/* Viewer toolbar */}
-      <div className="z-10 shrink-0 border-b border-border bg-sidebar px-3 py-2">
+      <div
+        ref={toolbarRef}
+        className="floating-chrome-top sticky top-0 z-30 px-3 pb-5 pt-3"
+      >
         <div role="status" aria-live="polite" className="sr-only">
           {pageAnnouncement}
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {onBackToChat && (
-            <button
-              type="button"
-              onClick={onBackToChat}
-              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-main lg:hidden cursor-pointer"
-            >
-              <ArrowLeftIcon size={15} />
-              Back to chat
-            </button>
-          )}
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span
-              className="min-w-0 truncate text-xs font-medium text-text-secondary"
-              title={fileName || "Document"}
-            >
-              {fileName || "Document"}
-            </span>
+        {(onBackToChat || activeHighlightPage !== null) && (
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {onBackToChat && (
+              <button
+                type="button"
+                onClick={onBackToChat}
+                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-main lg:hidden cursor-pointer"
+              >
+                <ArrowLeftIcon size={15} />
+                Back to chat
+              </button>
+            )}
+            {activeHighlightPage !== null && (
+              <div className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-evidence-line bg-evidence/10 px-2.5 py-1 text-meta font-medium text-evidence">
+                <HighlighterIcon size={13} className="shrink-0" />
+                <span className="hidden sm:inline">Highlighted</span>
+                <span>p.{activeHighlightPage}</span>
+              </div>
+            )}
           </div>
-          {activeHighlightPage !== null && (
-            <div className="inline-flex shrink-0 items-center gap-1 rounded-full border border-evidence-line bg-evidence/10 pl-2 pr-1 text-meta font-medium text-evidence">
-              <HighlighterIcon size={13} className="shrink-0" />
-              <span className="hidden sm:inline">Highlighted</span>
-              <span>p.{activeHighlightPage}</span>
-              {onClearCitation && (
-                <button
-                  type="button"
-                  onClick={onClearCitation}
-                  aria-label="Dismiss citation highlight"
-                  title="Dismiss highlight"
-                  className="inline-flex h-11 w-11 items-center justify-center rounded-full text-evidence transition-colors hover:bg-evidence/20 cursor-pointer lg:h-7 lg:w-7"
-                >
-                  <XIcon size={12} />
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+        )}
+        <div
+          className={`flex flex-wrap items-center gap-2 ${
+            onBackToChat || activeHighlightPage !== null ? "mt-2" : ""
+          }`}
+        >
           <div className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg px-2 text-meta text-text-muted">
             <label htmlFor="pdf-page-jump" className="shrink-0">
               Page
@@ -685,38 +806,6 @@ export default function PDFCanvasViewer({
           </div>
 
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            {onViewModeChange && (
-              <div
-                role="group"
-                aria-label="Document view"
-                className="inline-flex rounded-lg border border-border bg-bg p-0.5 text-meta"
-              >
-                <button
-                  type="button"
-                  onClick={() => onViewModeChange("pdf")}
-                  aria-pressed={viewMode === "pdf"}
-                  className={`inline-flex min-h-11 items-center rounded-md px-2.5 transition-colors sm:min-h-7 cursor-pointer ${
-                    viewMode === "pdf"
-                      ? "bg-surface text-text-main"
-                      : "text-text-secondary hover:text-text-main"
-                  }`}
-                >
-                  PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onViewModeChange("text")}
-                  aria-pressed={viewMode === "text"}
-                  className={`inline-flex min-h-11 items-center rounded-md px-2.5 transition-colors sm:min-h-7 cursor-pointer ${
-                    viewMode === "text"
-                      ? "bg-surface text-text-main"
-                      : "text-text-secondary hover:text-text-main"
-                  }`}
-                >
-                  Text
-                </button>
-              </div>
-            )}
             <div className="flex flex-wrap items-center gap-1.5">
               <div className="relative">
                 <SearchIcon
@@ -830,17 +919,42 @@ export default function PDFCanvasViewer({
                 <PlusIcon size={14} />
               </button>
             </div>
+            {onViewModeChange && (
+              <div
+                role="group"
+                aria-label="Document view"
+                className="ml-auto inline-flex rounded-lg border border-border bg-bg p-0.5 text-meta sm:ml-0"
+              >
+                <button
+                  type="button"
+                  onClick={() => onViewModeChange("pdf")}
+                  aria-pressed={viewMode === "pdf"}
+                  className={`inline-flex min-h-11 items-center rounded-md px-2.5 transition-colors sm:min-h-7 cursor-pointer ${
+                    viewMode === "pdf"
+                      ? "bg-surface text-text-main"
+                      : "text-text-secondary hover:text-text-main"
+                  }`}
+                >
+                  PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onViewModeChange("text")}
+                  aria-pressed={viewMode === "text"}
+                  className={`inline-flex min-h-11 items-center rounded-md px-2.5 transition-colors sm:min-h-7 cursor-pointer ${
+                    viewMode === "text"
+                      ? "bg-surface text-text-main"
+                      : "text-text-secondary hover:text-text-main"
+                  }`}
+                >
+                  Text
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Main Canvas Scroll Area */}
-      <div
-        ref={containerRef}
-        style={{ touchAction: "pan-x pan-y" }}
-        onScroll={handleViewerScroll}
-        className="scroll-area flex-1 overflow-auto bg-bg"
-      >
         {error ? (
           <div
             role="alert"
@@ -881,6 +995,7 @@ export default function PDFCanvasViewer({
             </div>
           </div>
         ) : (
+          <div ref={documentWrapperRef} className="w-full">
           <Document
             key={retryKey}
             file={file}
@@ -908,6 +1023,7 @@ export default function PDFCanvasViewer({
                   key={`pdf-page-container-${pageNumber}`}
                   id={`pdf-page-${pageNumber}`}
                   data-pdf-page={pageNumber}
+                  style={{ scrollMarginTop: toolbarHeight + 12 }}
                   className="relative overflow-hidden rounded-xl shadow-card ring-1 ring-border transition-shadow hover:ring-border-strong"
                 >
                   {shouldRender ? (
@@ -935,6 +1051,7 @@ export default function PDFCanvasViewer({
               );
             })}
           </Document>
+          </div>
         )}
       </div>
     </div>

@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import { env, pipeline, type FeatureExtractionPipeline } from "@huggingface/transformers";
 
@@ -5,7 +6,10 @@ export const EMBEDDING_MODEL = "Xenova/all-MiniLM-L6-v2";
 
 const BATCH_SIZE = 32;
 
-env.cacheDir = path.join(process.cwd(), ".cache", "transformers");
+// Vercel's function filesystem is read-only except for /tmp.
+env.cacheDir = process.env.VERCEL
+  ? path.join(os.tmpdir(), "verity-transformers")
+  : path.join(process.cwd(), ".cache", "transformers");
 
 const globalKey = Symbol.for("__VERITY_EMBEDDINGS__");
 const globalWithEmbeddings = globalThis as unknown as {

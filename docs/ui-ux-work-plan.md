@@ -436,3 +436,48 @@ All Phase 1, Phase 2, and Phase 3 steps (Steps 01-08, 09-19, and 20-35, with Ste
 
 - Replaced the dark shell with a bright ChatGPT-style light theme at user request: white canvas, one soft warm sidebar/card surface, charcoal text, soft warm borders, fresh green accent (`#0c755b`), warm amber evidence accent for citations, soft shadows, light scrollbars, and green text selection.
 - Reduced the neutral palette to a few warm tones; all text/background pairs retain at least 4.5:1 contrast and controls remain accessible.
+
+### Follow-up Interaction Refinement
+
+- Merged the summary directly into the chat transcript (removing the separate Summary/Chat tabs and DocumentBrief view) so upload immediately generates the summary as Verity's first message and users can ask questions below it.
+- Made the header and composer float over the chat content with transparent gradient fades and floating borderless input instead of boxed bars; simplified welcome boxes.
+- Added `VerityAvatar` using `public/butterfly.svg` for Verity messages and `public/blob.svg` while thinking/searching, with accent-colored masked shapes, 1.5 line-height sizing, continuous blob rotation, and a spring-based crossfade/morph.
+- Swapped PDF zoom and PDF/Text view switch order so the PDF/Text switch stays at the right edge in both views.
+- Restored spring motion with `@react-spring/web` for sidebar width, message/summary entrances, avatar transitions, and modal entrances, plus spring hover/press styling on interactive chips and controls.
+
+### Summary Generation Stall Fix
+
+- Bounded OpenRouter requests with `VERITY_LLM_TIMEOUT_MS` (default 60s) and a 35s streaming idle timeout, aborting upstream calls and returning a retryable 504 instead of leaving the brief spinner active forever.
+- Added optional chaining and error-chunk handling for stream chunks so malformed provider chunks cannot throw an uncaught TypeError.
+- Added a client watchdog (75s response / 45s stream idle), per-run summary IDs so cleanup cannot leave `isSummarizing` stuck, and explicit Retry summary messaging on timeout.
+- Verified against a mock provider that never responds: `/api/summarize` returns 504 and the UI shows the summary error card with Retry in ~2s using a 1.5s test timeout.
+
+### Follow-up UI Cleanup
+
+- Sources now expand from a compact `Sources (N)` dropdown button instead of showing a list by default.
+- Removed the pages/Local badge from the chat title, the PDF filename from the PDF/text pane header, the sidebar privacy preview button and lock icon, the chat retention footer line, the top-right privacy shield icon, the Guide eyebrow in the help modal, and heuristic Standard/Strict profile buttons from privacy preview.
+- Added a compact enhanced strict-redaction toggle in privacy preview that uses the on-device model and notes the one-time ~265 MB download.
+- Made suggestion pills smaller, turned the composer into a full-width capsule with a raised surface background, changed the placeholder to "Ask anything", and added a hover/focus pill tooltip for collapsed sidebar session icons.
+
+### Follow-up Layout, Highlight, and Zoom Fix
+
+- Closed the empty band above the PDF controls by moving the floating chat header into the chat pane only and letting the PDF pane use the full height; added a matching soft toolbar shadow and removed the pane title.
+- Removed the paperclip from the composer and centered the textarea and send/stop controls inside the capsule.
+- Citation highlights now clear automatically after three seconds; removed the dismiss X button and Escape highlight dismissal.
+- Reworked trackpad/touch pinch zoom to use a compositor transform preview and commit the final scale once per gesture, eliminating canvas redraw flicker.
+- Replaced the sidebar toggle with custom rounded open/closed panel icons.
+- Centered the Verity avatar with the generating/no-summary summary text.
+
+### Follow-up Ask-First Workflow
+
+- Removed automatic brief generation on upload and the summary message UI; big documents now go straight to chat with a "document is ready" prompt and suggested questions, avoiding slow or failing summary requests on large context windows.
+- Updated welcome copy to plain language and removed summary mentions and technical jargon.
+- Removed the green composer focus outline while keeping the text entry usable.
+- Made the PDF toolbar and text-view header sticky floating gradient bars using the same `floating-chrome-top` shadow/fade as the chat header.
+- Vertically centered the Help modal title.
+
+### Follow-up Session Management, Routing, and Background Actions
+
+- Sidebar session hover now exposes only a 3-dot menu with "Edit session name" and "Delete session"; the sidebar footer floats over the session list with the same gradient fade/shadow as the chat composer.
+- New chat now lives at `/new` (`/` redirects to it); new-document, clear-all, delete-active, and missing-session navigation all return to `/new`.
+- Questions and retries continue in the background when switching sessions or starting a new chat; streaming updates are persisted to IndexedDB and reattach to the active chat when returning to the session.

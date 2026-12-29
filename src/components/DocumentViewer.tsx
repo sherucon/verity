@@ -10,7 +10,7 @@ import { FileTextIcon } from "./icons";
 const PDFCanvasViewer = dynamic(() => import("./PDFCanvasViewer"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-full flex-col items-center justify-center space-y-3 bg-sidebar">
+    <div className="flex h-full flex-col items-center justify-center space-y-3 bg-bg">
       <div className="h-6 w-6 animate-spin rounded-full border-2 border-accent border-t-transparent" />
       <span className="text-xs text-text-muted">Loading document viewer...</span>
     </div>
@@ -22,7 +22,6 @@ interface DocumentViewerProps {
   documentText: string;
   chunks: DocumentChunk[];
   totalPages: number;
-  fileName: string;
   pdfDataUrl?: string;
   activeChunkIndex: number | null;
   onClearActiveChunk?: () => void;
@@ -35,7 +34,6 @@ export default function DocumentViewer({
   documentText,
   chunks,
   totalPages,
-  fileName,
   pdfDataUrl,
   activeChunkIndex,
   onClearActiveChunk,
@@ -73,7 +71,7 @@ export default function DocumentViewer({
 
   if (!documentId && !documentText && !pdfDataUrl) {
     return (
-      <div className="flex h-full flex-col items-center justify-center bg-sidebar p-8 text-center">
+      <div className="flex h-full flex-col items-center justify-center bg-bg p-8 text-center">
         <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-border bg-bg text-text-muted shadow-sm">
           <FileTextIcon size={30} />
         </div>
@@ -88,13 +86,13 @@ export default function DocumentViewer({
   }
 
   return (
-    <div className="relative flex h-full flex-col overflow-hidden bg-sidebar text-text-main">
+    <div className="relative flex h-full flex-col overflow-hidden bg-bg text-text-main">
       {/* If PDF data URL is available, render visual canvas viewer */}
       {pdfDataUrl && viewMode === "pdf" ? (
         <ErrorBoundary
           key={viewerKey}
           fallback={
-            <div className="flex h-full flex-col items-center justify-center bg-sidebar p-6 text-center">
+            <div className="flex h-full flex-col items-center justify-center bg-bg p-6 text-center">
               <div className="w-full max-w-md rounded-card border border-danger/30 bg-surface p-6">
                 <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-danger/30 bg-danger/10 text-danger">
                   <FileTextIcon size={22} />
@@ -137,7 +135,6 @@ export default function DocumentViewer({
         >
           <PDFCanvasViewer
             file={pdfDataUrl}
-            fileName={fileName}
             totalPages={totalPages}
             activeCitation={activeCitation}
             onClearCitation={onClearActiveChunk}
@@ -149,10 +146,9 @@ export default function DocumentViewer({
           />
         </ErrorBoundary>
       ) : (
-        <div className="h-full flex flex-col bg-sidebar overflow-hidden">
-          {/* Text View Header */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-sidebar px-3 py-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="relative flex h-full flex-col overflow-hidden bg-bg">
+          <div className="scroll-area flex-1 overflow-y-auto">
+            <div className="floating-chrome-top sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 px-3 pb-5 pt-3">
               {onBackToChat && (
                 <button
                   type="button"
@@ -162,57 +158,51 @@ export default function DocumentViewer({
                   Back to chat
                 </button>
               )}
-              <span
-                className="min-w-0 truncate text-xs font-medium text-text-secondary"
-                title={fileName}
+              <div
+                role="group"
+                aria-label="Document view"
+                className="ml-auto inline-flex rounded-lg border border-border bg-bg p-0.5 text-meta"
               >
-                {fileName}
-              </span>
-            </div>
-            <div
-              role="group"
-              aria-label="Document view"
-              className="inline-flex rounded-lg border border-border bg-bg p-0.5 text-meta"
-            >
-              <button
-                type="button"
-                onClick={() => pdfDataUrl && setViewMode("pdf")}
-                disabled={!pdfDataUrl}
-                aria-pressed={false}
-                className="inline-flex min-h-11 items-center rounded-md px-2.5 text-text-secondary transition-colors hover:text-text-main disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-7 cursor-pointer"
-              >
-                PDF
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("text")}
-                aria-pressed={true}
-                className="inline-flex min-h-11 items-center rounded-md bg-surface px-2.5 text-text-main transition-colors sm:min-h-7 cursor-pointer"
-              >
-                Text
-              </button>
-            </div>
-          </div>
-
-          <div className="scroll-area flex-1 overflow-y-auto p-6 space-y-4 max-w-3xl mx-auto">
-            {chunks.map((chunk) => {
-              const isHighlighted = activeChunkIndex === chunk.chunkIndex;
-              return (
-                <div
-                  key={chunk.id || `chunk-${chunk.chunkIndex}`}
-                  id={`chunk-${chunk.chunkIndex}`}
-                  className={`rounded-xl border p-4 transition-colors ${
-                    isHighlighted
-                      ? "border-evidence-line bg-surface"
-                      : "border-transparent bg-bg/60 hover:border-border/70 hover:bg-bg"
-                  }`}
+                <button
+                  type="button"
+                  onClick={() => pdfDataUrl && setViewMode("pdf")}
+                  disabled={!pdfDataUrl}
+                  aria-pressed={false}
+                  className="inline-flex min-h-11 items-center rounded-md px-2.5 text-text-secondary transition-colors hover:text-text-main disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-7 cursor-pointer"
                 >
-                  <p className="text-sm text-text-main whitespace-pre-wrap leading-relaxed select-text font-sans">
-                    {chunk.text}
-                  </p>
-                </div>
-              );
-            })}
+                  PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("text")}
+                  aria-pressed={true}
+                  className="inline-flex min-h-11 items-center rounded-md bg-surface px-2.5 text-text-main transition-colors sm:min-h-7 cursor-pointer"
+                >
+                  Text
+                </button>
+              </div>
+            </div>
+
+            <div className="mx-auto max-w-3xl space-y-4 p-6">
+              {chunks.map((chunk) => {
+                const isHighlighted = activeChunkIndex === chunk.chunkIndex;
+                return (
+                  <div
+                    key={chunk.id || `chunk-${chunk.chunkIndex}`}
+                    id={`chunk-${chunk.chunkIndex}`}
+                    className={`scroll-mt-24 rounded-xl border p-4 transition-colors ${
+                      isHighlighted
+                        ? "border-evidence-line bg-surface"
+                        : "border-transparent bg-surface/50 hover:border-border/70 hover:bg-surface"
+                    }`}
+                  >
+                    <p className="text-sm text-text-main whitespace-pre-wrap leading-relaxed select-text font-sans">
+                      {chunk.text}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}

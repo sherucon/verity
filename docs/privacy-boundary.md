@@ -15,7 +15,7 @@ These stay on the user's machine and never leave it:
 
 | Destination | Data | Purpose | Required |
 |---|---|---|---|
-| `openrouter.ai` (or `OPENROUTER_BASE_URL` override) | Redacted prompt text only: redacted document text for summaries; redacted retrieved excerpts, redacted question, and redacted chat history for Q&A | LLM summary and Q&A via `openrouter/free` | Yes for AI features |
+| `openrouter.ai` (or `OPENROUTER_BASE_URL` override) | Redacted prompt text only: redacted document excerpts, redacted question, and redacted chat history for Q&A | Grounded Q&A via `openrouter/free` | Yes for AI features |
 | Hugging Face Hub | Embedding model weights download on first run when `.cache/transformers` is empty; optional Rehydra quantized NER model (~265 MB) download when the user enables Enhanced privacy protection | Local model downloads | One-time; embedding model warmed in Docker builds; Rehydra only on opt-in |
 | Localhost Next.js API routes | PDF/extracted text sent from browser to the local server that runs in the same app/container | Local PDF extraction, indexing, privacy preview, and LLM proxying | Yes |
 

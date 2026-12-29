@@ -30,6 +30,7 @@
   --search-mark-active: rgba(59, 130, 246, 0.55);
   --search-accent: #2563eb;
 
+  --chat-line-height: 1.75rem;
   --spring-soft: linear(0, 0.102, 0.31, 0.527, 0.708, 0.842, 0.93, 0.982, 1.008, 1.018, 1.02, 1.017, 1.012, 1.008, 1.005, 1.002, 1.001, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
   --spring-snappy: linear(0, 0.152, 0.451, 0.74, 0.945, 1.057, 1.094, 1.086, 1.059, 1.031, 1.009, 0.996, 0.991, 0.991, 0.994, 0.997, 0.999, 1, 1.001, 1.001, 1.001, 1, 1, 1, 1, 1, 1, 1);
   --spring-bouncy: linear(0, 0.113, 0.371, 0.664, 0.919, 1.096, 1.186, 1.204, 1.172, 1.116, 1.057, 1.007, 0.975, 0.96, 0.959, 0.967, 0.979, 0.991, 1, 1.006, 1.009, 1.008, 1.006, 1.004, 1.001, 1, 0.999, 1);
@@ -118,8 +119,32 @@ textarea {
     box-shadow 280ms var(--spring-soft);
 }
 
-.sidebar-spring {
-  /* Width changes snap so the split layout does not animate layout thrash. */
+.floating-chrome-top {
+  background: linear-gradient(
+    to bottom,
+    var(--bg) 0%,
+    color-mix(in srgb, var(--bg) 94%, transparent) 58%,
+    transparent 100%
+  );
+}
+
+.pane-toolbar-shadow {
+  box-shadow: 0 16px 24px -20px color-mix(in srgb, var(--text) 24%, transparent);
+}
+
+.floating-fade-bottom {
+  --fade-color: var(--bg);
+  background: linear-gradient(
+    to top,
+    var(--fade-color) 0%,
+    var(--fade-color) 58%,
+    color-mix(in srgb, var(--fade-color) 92%, transparent) 78%,
+    transparent 100%
+  );
+}
+
+.sidebar-fade {
+  --fade-color: var(--sidebar);
 }
 
 .spring-knob {
@@ -332,6 +357,51 @@ textarea {
   box-shadow: 0 0 0 2px var(--search-mark) !important;
 }
 
+.spring-hover {
+  transition:
+    transform 360ms var(--spring-bouncy),
+    background-color 280ms var(--spring-soft),
+    border-color 280ms var(--spring-soft),
+    color 280ms var(--spring-soft),
+    box-shadow 280ms var(--spring-soft),
+    opacity 220ms var(--spring-soft);
+}
+
+
+.verity-avatar-shape {
+  background-color: var(--accent);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
+
+.verity-avatar-blob {
+  -webkit-mask-image: url("/blob.svg");
+  mask-image: url("/blob.svg");
+}
+
+.verity-avatar-butterfly {
+  -webkit-mask-image: url("/butterfly.svg");
+  mask-image: url("/butterfly.svg");
+}
+
+@keyframes avatar-blob-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.verity-blob-spin {
+  animation: avatar-blob-spin 3.2s linear infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -358,4 +428,8 @@ textarea {
   font-family: var(--font-mono);
   font-size: 0.75rem;
   color: var(--text);
+}
+
+.composer-input:focus-visible {
+  outline: none;
 }

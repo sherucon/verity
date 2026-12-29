@@ -152,7 +152,9 @@ export async function POST(request: NextRequest) {
     const stream = await streamChatCompletion(
       messages,
       undefined,
-      privacyContext
+      privacyContext,
+      undefined,
+      request.signal
     );
 
     const headers: Record<string, string> = {
@@ -170,6 +172,19 @@ export async function POST(request: NextRequest) {
 
     return new Response(stream, { headers });
   } catch (error) {
+    const isTimeout =
+      error instanceof Error &&
+      (error.name === "LlmTimeoutError" ||
+        error.name === "APIConnectionTimeoutError");
+    if (isTimeout) {
+      return NextResponse.json(
+        {
+          error:
+            "The AI service took too long to respond. Try asking again.",
+        },
+        { status: 504 }
+      );
+    }
     console.error("Ask Q&A error:", error);
     const errorMessage =
       error instanceof Error ? error.message : "Failed to answer question";

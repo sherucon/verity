@@ -48,7 +48,7 @@ class ErrorBoundary extends Component<Props, State> {
             </p>
             <div className="flex flex-col justify-center gap-2 sm:flex-row">
               <Link
-                href="/"
+                href="/new"
                 className="inline-flex items-center justify-center rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-foreground transition-colors hover:bg-accent-strong"
               >
                 Back to new chat

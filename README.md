@@ -9,10 +9,9 @@ A local-first Next.js application for reviewing legal PDF documents. PDF parsing
 - **Optional Enhanced Redaction (Rehydra)**: A home-screen toggle enables local Rehydra NER (~265 MB one-time model download) for free-form names, organizations, and addresses, merged with built-in legal rules. Off by default; falls back to built-in redaction if unavailable.
 - **Local PDF Ingestion**: Server-side text extraction for text-selectable PDFs (scans need OCR first); the pdf.js worker is self-hosted for offline use.
 - **Per-Document Clause Graph & Hybrid RAG**: Atomic section/clause chunking (never merged across section boundaries), local Transformers.js embeddings, BM25 + dense hybrid retrieval with defined-term and section-number boosts, and 1-hop cross-reference expansion.
-- **AI Legal Summarization**: Key obligations, rights, liabilities, deadlines, payment terms, and termination clauses powered by OpenRouter LLMs.
-- **Grounded Interactive Q&A**: Chat interface with a persistent Verity legal-assistant system prompt, legal-form citations (`§2.1, p.1`), hover/focus excerpt previews, source cards, and persistent clause highlighting. The context engine supplies the full labeled clause graph when it fits the budget, with document outline plus retrieved excerpts for large documents; model-identity and greeting questions are handled locally to keep the assistant in scope.
+- **Grounded Interactive Q&A**: Chat interface with a persistent Verity legal-assistant system prompt, legal-form citations (`§2.1, p.1`), hover/focus excerpt previews, source cards, and automatic clause highlighting. The context engine supplies the full labeled clause graph when it fits the budget, with document outline plus retrieved excerpts for large documents; model-identity and greeting questions are handled locally to keep the assistant in scope.
 - **Full Context Engine**: Builds every request from the Verity identity guard, session summary, full document clause context (or outline plus hybrid-retrieved excerpts for large files), trimmed conversation history, and the privacy-redacted question.
-- **Structured Brief and Document-Aware Suggestions**: Summaries live in a persistent Brief tab with editorial typography, collapse/copy controls, and `Back to summary` navigation. Chat suggests document-specific questions and follow-ups derived from section titles and defined terms.
+- **Ask-First Workflow and Document-Aware Suggestions**: Uploading a document takes you straight to the chat so you can ask specific questions immediately. Suggested questions and one-click follow-ups come from section titles and defined terms.
 - **Polished Viewer and Workspace**: Responsive mobile Chat/Document panes, virtualized PDF pages with page jumping, multi-word search with match count and cycling, PDF/Text view switching, keyboard shortcuts, help dialog, recoverable errors, and accessible focus/live-region support.
 - **Free AI Models**: Chat and summarization routed through the OpenRouter Free Models Router (`openrouter/free`); embeddings run locally in-process with `Xenova/all-MiniLM-L6-v2` via Transformers.js (zero API cost).
 
@@ -66,7 +65,6 @@ verity/
 │   │   ├── api/
 │   │   │   ├── extract-text/route.ts   # Validated local PDF parsing + indexing
 │   │   │   ├── privacy/                # Privacy preview, model status/download endpoints
-│   │   │   ├── summarize/route.ts      # Privacy-gated legal summarizer
 │   │   │   └── ask/route.ts            # Full-context grounded Q&A
 │   │   ├── layout.tsx                  # Root layout (EB Garamond + Geist)
 │   │   ├── page.tsx                    # New-chat route
@@ -75,7 +73,6 @@ verity/
 │   │   ├── VerityApp.tsx               # Workspace shell, mobile panes, session state
 │   │   ├── AppSidebar.tsx              # Local session library controls
 │   │   ├── ChatInterface.tsx           # Grounded Q&A, suggestions, composer actions
-│   │   ├── DocumentBrief.tsx           # Persistent structured summary tab
 │   │   ├── DocumentViewer.tsx          # PDF/text viewer wrapper and error recovery
 │   │   ├── PDFCanvasViewer.tsx         # Virtualized pdf.js viewer, search, page jump
 │   │   ├── LegalMarkdown.tsx           # Legal citation rendering in markdown
@@ -110,14 +107,13 @@ verity/
 ## API Endpoints
 
 - `POST /api/extract-text`: Accepts `{ fileBase64, fileName }`. Extracts text, builds atomic clause nodes, creates local vector embeddings, stores them in the in-memory clause graph, and returns `{ documentId, text, totalPages, chunkCount }`.
-- `POST /api/summarize`: Accepts `{ documentId, documentText, privacy? }`. Redacts document text, generates structured legal analysis via the privacy-gated OpenRouter client, and rehydrates streamed output.
 - `POST /api/ask`: Accepts `{ documentId, question, documentText?, history?, privacy? }`. Runs hybrid clause-graph retrieval, redacts outgoing context/history/question, injects relevant clause excerpts into the prompt, and returns `{ answer, sources: [...] }` with rehydrated text.
 
 ## Privacy and Local Sessions
 
-- Browser IndexedDB (`verity-local`) stores sessions. `/` always opens a new chat; opening a session uses `/ses?=<session_id>` (and `/ses/<session_id>` also works), so reloading or sharing a session URL restores that session.
+- Browser IndexedDB (`verity-local`) stores sessions. `/new` opens a new chat (`/` redirects there); opening a session uses `/ses?=<session_id>` (and `/ses/<session_id>` also works), so reloading or sharing a session URL restores that session.
 - Use the left sidebar to start a new chat and to open, rename, or delete saved sessions, or to clear local data.
-- The header or sidebar **Privacy** panel previews redacted text, shows entity aliases, supports Standard/Strict profiles, custom sensitive terms, and local "Keep original" allowlisting.
+- The header **Privacy** button opens the preview panel, which shows entity aliases, supports custom sensitive terms and local "Keep original" allowlisting, and offers enhanced strict redaction with the optional on-device model.
 - The **?** button in the header opens the guide covering citations, PDF search, shortcuts, privacy/retention, OCR limits, and not-legal-advice guidance.
 - Documents are processed and stored locally in this browser; only redacted text is sent to the AI service. Use Clear local data to remove saved sessions.
 - First run downloads the local embedding model into `.cache/transformers` unless already cached (Docker builds warm the cache).

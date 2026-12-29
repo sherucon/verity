@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { PrivacySettings } from "@/lib/types";
+import { animated, useReducedMotion, useSpring } from "@react-spring/web";
+import { PrivacyModelStatus, PrivacySettings } from "@/lib/types";
 import { ArrowRightIcon, XIcon } from "./icons";
 import {
   buildPrivacyContext,
@@ -15,6 +16,8 @@ interface PrivacyPanelProps {
   fileName?: string;
   privacy: PrivacySettings;
   onChange: (privacy: PrivacySettings) => void;
+  modelStatus?: PrivacyModelStatus | null;
+  onToggleEnhancedPrivacy?: () => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -46,6 +49,8 @@ export default function PrivacyPanel({
   fileName,
   privacy,
   onChange,
+  modelStatus = null,
+  onToggleEnhancedPrivacy,
   onClose,
 }: PrivacyPanelProps) {
   const [customTerm, setCustomTerm] = useState("");
@@ -55,6 +60,19 @@ export default function PrivacyPanel({
   const [serverError, setServerError] = useState("");
   const [serverLoading, setServerLoading] = useState(false);
   const usesRehydra = privacy.engine === "rehydra";
+  const reducedMotion = useReducedMotion();
+  const overlaySpring = useSpring({
+    from: { opacity: 0 },
+    to: { opacity: 1 },
+    config: { tension: 260, friction: 26 },
+    immediate: Boolean(reducedMotion),
+  });
+  const panelSpring = useSpring({
+    from: { opacity: 0, transform: "translateY(18px) scale(0.95)" },
+    to: { opacity: 1, transform: "translateY(0px) scale(1)" },
+    config: { tension: 300, friction: 22, mass: 0.9 },
+    immediate: Boolean(reducedMotion),
+  });
 
   const computed = useMemo(() => {
     try {
@@ -190,18 +208,20 @@ export default function PrivacyPanel({
   };
 
   return (
-    <div
-      className="modal-overlay-enter fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4"
+    <animated.div
+      style={overlaySpring}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div
+      <animated.div
+        style={panelSpring}
         role="dialog"
         aria-modal="true"
         aria-label="Privacy preview"
-        className="modal-enter flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl border border-border bg-surface-elevated text-text-main shadow-modal"
+        className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl border border-border bg-surface-elevated text-text-main shadow-modal"
       >
         <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
           <div>
@@ -241,37 +261,91 @@ export default function PrivacyPanel({
               </div>
             )}
 
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-xs font-medium text-text-secondary">
-              Redaction profile
-            </span>
-            <div className="inline-flex rounded-lg border border-border p-0.5">
-              {(["standard", "strict"] as const).map((profile) => (
-                <button
-                  key={profile}
-                  type="button"
-                  onClick={() => onChange({ ...privacy, profile })}
-                  aria-pressed={privacy.profile === profile}
-                  className={`rounded-md px-3 py-1 text-xs capitalize cursor-pointer ${
-                    privacy.profile === profile
-                      ? "bg-accent text-accent-foreground font-semibold"
-                      : "text-text-secondary hover:text-text-main"
+          <div className="rounded-xl border border-border bg-surface/50 p-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-text-main">
+                  Enhanced strict redaction
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-text-muted">
+                  Uses the on-device AI redaction model instead of heuristics.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={usesRehydra}
+                aria-label="Enhanced strict redaction"
+                disabled={
+                  modelStatus === null || modelStatus.status === "downloading"
+                }
+                onClick={() => void onToggleEnhancedPrivacy?.()}
+                className={`flex h-6 w-11 shrink-0 items-center rounded-full border px-1 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
+                  usesRehydra
+                    ? "border-accent bg-accent"
+                    : "border-border-strong bg-bg"
+                }`}
+              >
+                <span
+                  style={{
+                    transform: usesRehydra
+                      ? "translateX(20px)"
+                      : "translateX(0px)",
+                  }}
+                  className={`spring-knob block h-4 w-4 rounded-full shadow-sm ${
+                    usesRehydra ? "bg-paper" : "bg-text-muted"
                   }`}
-                >
-                  {profile}
-                </button>
-              ))}
+                />
+              </button>
             </div>
-            <span className="text-xs text-text-muted">
+
+            {modelStatus === null && (
+              <p className="mt-2 text-meta text-text-muted">
+                Checking enhanced model availability...
+              </p>
+            )}
+
+            {modelStatus?.status === "downloading" && (
+              <div className="mt-3">
+                <div className="h-1.5 overflow-hidden rounded-full bg-bg">
+                  <div
+                    className="h-full rounded-full bg-accent transition-all duration-300"
+                    style={{ width: `${modelStatus.percent ?? 0}%` }}
+                  />
+                </div>
+                <p className="mt-1.5 text-meta text-text-muted">
+                  Downloading enhanced model... {modelStatus.percent ?? 0}%
+                  {" "}({modelStatus.modelSize}). This is a one-time download.
+                </p>
+              </div>
+            )}
+
+            {modelStatus?.status === "error" && (
+              <p className="mt-2 text-meta leading-relaxed text-danger">
+                {modelStatus.error ||
+                  "Enhanced model download failed. Click the switch to try again."}
+              </p>
+            )}
+
+            {usesRehydra && modelStatus?.status === "ready" && (
+              <p className="mt-2 text-meta text-text-muted">
+                Enhanced strict redaction is active.
+              </p>
+            )}
+
+            <p className="mt-3 text-meta text-text-muted">
               {previewLoading
                 ? "Computing enhanced preview..."
                 : `${activeEntities.length} entities - ${activeMappingCount} mappings hidden`}
-            </span>
+            </p>
           </div>
 
           <p className="text-body leading-relaxed text-text-secondary">
-            Standard redacts organizations, people, addresses, emails, phones, government IDs, accounts, codenames, and your custom terms.
-            Strict also masks dates and monetary amounts. Dates and amounts stay readable in Standard so the model can reason about deadlines and fees.
+            Built-in redaction hides organizations, people, addresses, emails,
+            phones, government IDs, accounts, codenames, and your custom terms.
+            Enhanced strict redaction adds the on-device AI redaction model for
+            stricter detection and requires a one-time{" "}
+            {modelStatus?.modelSize || "~265 MB"} model download.
           </p>
 
           <div>
@@ -392,7 +466,7 @@ export default function PrivacyPanel({
             </p>
           </div>
         </div>
-      </div>
-    </div>
+      </animated.div>
+    </animated.div>
   );
 }

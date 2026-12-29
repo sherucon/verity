@@ -1,4 +1,4 @@
-import { LocalSession, LocalSessionSummary } from "./types";
+import { ChatMessageRecord, LocalSession, LocalSessionSummary } from "./types";
 
 const DB_NAME = "verity-local";
 const DB_VERSION = 1;
@@ -180,6 +180,17 @@ export async function getSession(id: string): Promise<LocalSession | null> {
   return record ? normalizeSession(record) : null;
 }
 
+const writeQueues = new Map<string, Promise<void>>();
+
+function enqueueWrite(id: string, task: () => Promise<void>): Promise<void> {
+  const previous = writeQueues.get(id) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(task);
+  writeQueues.set(id, next);
+  return next.finally(() => {
+    if (writeQueues.get(id) === next) writeQueues.delete(id);
+  });
+}
+
 export async function putSession(session: LocalSession): Promise<void> {
   const payload: LocalSession = normalizeSession({
     ...session,
@@ -196,18 +207,46 @@ export async function putSession(session: LocalSession): Promise<void> {
     chunks: JSON.parse(JSON.stringify(payload.chunks)),
     privacy: JSON.parse(JSON.stringify(payload.privacy)),
   };
-  await withStore<IDBValidKey>("readwrite", (store) =>
-    requestToPromise(store.put(safePayload))
-  );
+  await enqueueWrite(payload.id, async () => {
+    await withStore<IDBValidKey>("readwrite", (store) =>
+      requestToPromise(store.put(safePayload))
+    );
+  });
+}
+
+export async function updateSessionMessages(
+  id: string,
+  messages: ChatMessageRecord[]
+): Promise<void> {
+  await enqueueWrite(id, async () => {
+    await withStore<undefined>("readwrite", async (store) => {
+      const record = await requestToPromise<LocalSession | undefined>(
+        store.get(id)
+      );
+      if (!record) return undefined;
+      const session = normalizeSession(record);
+      await requestToPromise(
+        store.put({
+          ...session,
+          messages,
+          updatedAt: Date.now(),
+        })
+      );
+      return undefined;
+    });
+  });
 }
 
 export async function deleteSession(id: string): Promise<void> {
-  await withStore<undefined>("readwrite", (store) =>
-    requestToPromise(store.delete(id))
-  );
+  await enqueueWrite(id, async () => {
+    await withStore<undefined>("readwrite", (store) =>
+      requestToPromise(store.delete(id))
+    );
+  });
 }
 
 export async function clearSessions(): Promise<void> {
+  await Promise.allSettled(Array.from(writeQueues.values()));
   await withStore<undefined>("readwrite", (store) =>
     requestToPromise(store.clear())
   );

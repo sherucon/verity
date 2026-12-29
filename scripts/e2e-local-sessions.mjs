@@ -172,32 +172,26 @@ async function main() {
   await sleep(800);
   await evalJs("window.confirm = () => true");
 
-  // 1. Upload NDA and wait for structured brief + local debounce save.
+  // 1. Upload NDA and wait for the document-ready chat state + local save.
   await uploadFile('input[type="file"]', NDA_PDF);
   await waitFor(
-    () => evalJs(`document.body.innerText.includes("Document brief") || document.body.innerText.includes("Generating")`),
+    () =>
+      evalJs(
+        `document.body.innerText.includes("Your document is ready. Ask a question about it below")`
+      ),
     30000
   );
   await waitFor(
     () =>
       evalJs(
-        `!!document.querySelector('button[aria-label="Copy summary"]') && !document.body.innerText.includes("Writing the brief") && !document.body.innerText.includes("Generating a structured brief")`
+        `!!document.querySelector('textarea[aria-label="Ask a question about this document"]') && !document.querySelector('textarea[aria-label="Ask a question about this document"]').disabled`
       ),
-    120000
-  );
-  const summaryText = await evalJs("document.body.innerText");
-  assert(summaryText.includes("Document brief"), "summary brief did not render");
-  await evalJs(
-    `[...document.querySelectorAll('[role="tablist"][aria-label="Workspace section"] [role="tab"]')].find((b) => b.innerText.trim() === 'Chat')?.click()`
-  );
-  await waitFor(
-    () => evalJs(`!!document.querySelector('textarea[aria-label="Ask a question about this document"]')`),
-    5000
+    10000
   );
   await sleep(1200);
 
   // 2. Ask a question and wait for the answer.
-  await getInputByPlaceholder("Ask about clauses", "Who are the parties?");
+  await getInputByPlaceholder("Ask anything", "Who are the parties?");
   await sleep(300);
   await evalJs(`document.querySelector('button[type="submit"]')?.click()`);
   await waitFor(
@@ -252,7 +246,7 @@ async function main() {
   })()`);
   const storedSessions = JSON.parse(stored);
   assert(storedSessions.length === 1, `expected 1 local session, got ${storedSessions.length}`);
-  assert(storedSessions[0].summaryLen > 50, "summary was not saved to IndexedDB");
+  assert(storedSessions[0].summaryLen === 0, "summary should not be auto-generated");
   assert(storedSessions[0].messageCount >= 2, "chat messages were not saved to IndexedDB");
   assert(storedSessions[0].pdfBytes > 1000, "PDF bytes were not saved to IndexedDB");
   console.log("Saved session verified:", storedSessions[0]);
@@ -270,7 +264,7 @@ async function main() {
   await waitFor(
     () =>
       evalJs(
-        `(() => { const input = document.querySelector('textarea[placeholder*="Ask about clauses"], textarea[aria-label="Ask a question about this document"]'); return input && !input.disabled; })()`
+        `(() => { const input = document.querySelector('textarea[placeholder*="Ask anything"], textarea[aria-label="Ask a question about this document"]'); return input && !input.disabled; })()`
       ),
     30000
   );
@@ -320,9 +314,20 @@ async function main() {
   );
   await sleep(300);
 
-  // 6. Sidebar sessions: rename, upload second document, open first, delete, clear all.
+  // 6. Sidebar sessions: 3-dot menu rename, upload second document, open first, delete, clear all.
   await evalJs(
-    `document.querySelector('button[aria-label="Rename mutual-nda.pdf"]')?.click()`
+    `document.querySelector('button[aria-label="Session options for mutual-nda.pdf"]')?.click()`
+  );
+  await sleep(200);
+  const menuItems = await evalJs(
+    `JSON.stringify([...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((b) => b.innerText.trim()))`
+  );
+  assert(
+    menuItems.includes("Edit session name") && menuItems.includes("Delete session"),
+    `session menu should only contain rename/delete, saw ${menuItems}`
+  );
+  await evalJs(
+    `[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((b) => b.innerText.includes("Edit session name"))?.click()`
   );
   await sleep(200);
   const renamed = await evalJs(`(() => {
@@ -379,10 +384,14 @@ async function main() {
   );
   await sleep(800);
 
-  // Delete the non-current session.
+  // Delete the non-current session via its 3-dot menu.
   await evalJs(`window.confirm = () => true`);
   await evalJs(
-    `document.querySelector('button[aria-label="Delete commercial-lease-agreement.pdf"]')?.click()`
+    `document.querySelector('button[aria-label="Session options for commercial-lease-agreement.pdf"]')?.click()`
+  );
+  await sleep(200);
+  await evalJs(
+    `[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((b) => b.innerText.includes("Delete session"))?.click()`
   );
   await sleep(800);
   const afterDelete = await evalJs(
@@ -414,7 +423,7 @@ async function main() {
   assert(afterClearCount === 0, "clear all local data left sessions in IndexedDB");
   const clearedText = await evalJs("document.body.innerText");
   assert(
-    clearedText.includes("What legal document are we reviewing today?"),
+    clearedText.includes("What would you like to review today?"),
     "clear local data should return to the welcome state"
   );
 

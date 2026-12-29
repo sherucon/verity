@@ -17,6 +17,9 @@ export function friendlyErrorFromResponse(
   if (status === 413) {
     return "That file is too large. Upload a PDF under 20 MB.";
   }
+  if (status === 408 || status === 504) {
+    return "The AI service took too long to respond. Try again.";
+  }
   if (status === 429) {
     return "The AI service is busy right now. Wait a moment and try again.";
   }
@@ -51,6 +54,9 @@ export function friendlyErrorFromException(
     }
     if (/missing openrouter|api key|credentials/i.test(message)) {
       return "The AI service is not configured correctly. Check the server credentials and try again.";
+    }
+    if (/timed out|timeout|took too long/i.test(message)) {
+      return "The AI service took too long to respond. Try again.";
     }
     if (message && message.length <= 280 && !/\b\d{3}\b/.test(message)) {
       return message;

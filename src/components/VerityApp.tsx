@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ChatInterface from "@/components/ChatInterface";
 import DocumentViewer from "@/components/DocumentViewer";
-import DocumentBrief from "@/components/DocumentBrief";
 import AppSidebar from "@/components/AppSidebar";
 import PrivacyPanel from "@/components/PrivacyPanel";
 import HelpPanel from "@/components/HelpPanel";
@@ -31,9 +30,11 @@ import {
   listSessions,
   LOCAL_SESSION_SCHEMA_VERSION,
   putSession,
+  updateSessionMessages,
 } from "@/lib/localStore";
 import { CHUNKER_VERSION } from "@/lib/chunker";
 import { buildPrivacyContext, sanitizeTerms } from "@/lib/privacy";
+import { cancelAllAskTasks, cancelAskTask } from "@/lib/chatTasks";
 import {
   friendlyErrorFromException,
   friendlyErrorFromResponse,
@@ -53,7 +54,7 @@ function normalizePrivacySettings(
   input?: Partial<PrivacySettings> | null
 ): PrivacySettings {
   return {
-    profile: input?.profile === "strict" ? "strict" : "standard",
+    profile: "standard",
     engine: input?.engine === "rehydra" ? "rehydra" : "builtin",
     customTerms: sanitizeTerms(input?.customTerms),
     allowTerms: sanitizeTerms(input?.allowTerms),
@@ -97,7 +98,7 @@ function parseSessionIdFromLocation(): string | null {
 }
 
 function sessionUrl(id: string | null): string {
-  return id ? `/ses?=${encodeURIComponent(id)}` : "/";
+  return id ? `/ses?=${encodeURIComponent(id)}` : "/new";
 }
 
 function navigateToSessionUrl(id: string | null, replace = false) {
@@ -130,7 +131,6 @@ export default function VerityApp({
   const [documentId, setDocumentId] = useState<string>("");
   const [documentText, setDocumentText] = useState<string>("");
   const [chunks, setChunks] = useState<DocumentChunk[]>([]);
-  const [summary, setSummary] = useState<string>("");
   const [totalPages, setTotalPages] = useState<number>(1);
   const [fileName, setFileName] = useState<string>("");
   const [pdfDataUrl, setPdfDataUrl] = useState<string>("");
@@ -162,9 +162,6 @@ export default function VerityApp({
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const [viewerOpen, setViewerOpen] = useState<boolean>(true);
   const [mobilePane, setMobilePane] = useState<"chat" | "document">("chat");
-  const [workspaceView, setWorkspaceView] = useState<"brief" | "chat">("brief");
-  const [isSummarizing, setIsSummarizing] = useState<boolean>(false);
-  const [summaryError, setSummaryError] = useState<string>("");
   const [announcement, setAnnouncement] = useState<string>("");
   const [isAnswering, setIsAnswering] = useState<boolean>(false);
   const [hasPendingLocalChanges, setHasPendingLocalChanges] =
@@ -179,7 +176,6 @@ export default function VerityApp({
   const dragCounter = useRef(0);
   const pdfUrlRef = useRef<string | null>(null);
   const activeRequestRef = useRef(0);
-  const summaryAbortRef = useRef<AbortController | null>(null);
   const pendingSaveRef = useRef<LocalSession | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const lastSaveRef = useRef(0);
@@ -218,28 +214,30 @@ export default function VerityApp({
     }
   }, []);
 
-  const buildSessionRecord = useCallback((): LocalSession | null => {
-    if (!sessionId || !pdfBytes || !fileName) return null;
-    if (!documentText && chunks.length === 0) return null;
-    const now = Date.now();
-    return {
-      id: sessionId,
-      schemaVersion: LOCAL_SESSION_SCHEMA_VERSION,
-      chunkerVersion: CHUNKER_VERSION,
-      title: sessionTitle || fileName,
-      fileName,
-      createdAt: sessionCreatedAt || now,
-      updatedAt: now,
-      pdfBytes,
-      documentText,
-      chunks,
-      totalPages,
-      summary,
-      messages: chatMessages,
-      activeChunkIndex,
-      privacy,
-    };
-  }, [
+  const buildSessionRecord = useCallback(
+    (messagesOverride?: ChatMessageRecord[]): LocalSession | null => {
+      if (!sessionId || !pdfBytes || !fileName) return null;
+      if (!documentText && chunks.length === 0) return null;
+      const now = Date.now();
+      return {
+        id: sessionId,
+        schemaVersion: LOCAL_SESSION_SCHEMA_VERSION,
+        chunkerVersion: CHUNKER_VERSION,
+        title: sessionTitle || fileName,
+        fileName,
+        createdAt: sessionCreatedAt || now,
+        updatedAt: now,
+        pdfBytes,
+        documentText,
+        chunks,
+        totalPages,
+        summary: "",
+        messages: messagesOverride ?? chatMessages,
+        activeChunkIndex,
+        privacy,
+      };
+    },
+    [
     sessionId,
     pdfBytes,
     fileName,
@@ -248,11 +246,39 @@ export default function VerityApp({
     documentText,
     chunks,
     totalPages,
-    summary,
     chatMessages,
-    activeChunkIndex,
-    privacy,
-  ]);
+      activeChunkIndex,
+      privacy,
+    ]
+  );
+
+  const buildSessionRecordRef = useRef(buildSessionRecord);
+  useEffect(() => {
+    buildSessionRecordRef.current = buildSessionRecord;
+  }, [buildSessionRecord]);
+
+  const persistMessagesForSession = useCallback(
+    async (targetSessionId: string, messages: ChatMessageRecord[]) => {
+      try {
+        const current = buildSessionRecordRef.current(messages);
+        if (current && current.id === targetSessionId) {
+          await putSession(current);
+          setStorageWarning("");
+          await refreshSessions();
+          return;
+        }
+        await updateSessionMessages(targetSessionId, messages);
+        await refreshSessions();
+      } catch (err) {
+        setStorageWarning(
+          err instanceof Error
+            ? err.message
+            : "Unable to save this session locally in this browser."
+        );
+      }
+    },
+    [refreshSessions]
+  );
 
   const saveSessionRecord = useCallback(async (record: LocalSession | null) => {
     if (!record) return;
@@ -317,7 +343,6 @@ export default function VerityApp({
   useEffect(() => {
     const busy =
       isUploading ||
-      isSummarizing ||
       isRestoring ||
       isAnswering ||
       hasPendingLocalChanges;
@@ -330,7 +355,6 @@ export default function VerityApp({
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [
     isUploading,
-    isSummarizing,
     isRestoring,
     isAnswering,
     hasPendingLocalChanges,
@@ -338,8 +362,6 @@ export default function VerityApp({
 
   const clearWorkspace = useCallback(() => {
     activeRequestRef.current += 1;
-    summaryAbortRef.current?.abort();
-    summaryAbortRef.current = null;
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
@@ -351,7 +373,6 @@ export default function VerityApp({
     setDocumentId("");
     setDocumentText("");
     setChunks([]);
-    setSummary("");
     setTotalPages(1);
     setFileName("");
     setPdfDataUrl("");
@@ -368,9 +389,6 @@ export default function VerityApp({
     setShowPrivacy(false);
     setViewerOpen(true);
     setMobilePane("chat");
-    setWorkspaceView("brief");
-    setIsSummarizing(false);
-    setSummaryError("");
     setErrorMessage("");
     setUploadError("");
     setStatusMessage("");
@@ -384,8 +402,6 @@ export default function VerityApp({
   const openSession = useCallback(
     async (id: string, options?: { updateUrl?: boolean }) => {
       const token = ++activeRequestRef.current;
-      summaryAbortRef.current?.abort();
-      summaryAbortRef.current = null;
       setIsAnswering(false);
 
       let session: LocalSession | null = null;
@@ -438,20 +454,7 @@ export default function VerityApp({
       setDocumentText(session.documentText || "");
       setChunks(session.chunks || []);
       setTotalPages(session.totalPages || 1);
-      setSummary(session.summary || "");
       setChatMessages(session.messages || []);
-      setWorkspaceView(
-        (session.messages || []).some(
-          (message) =>
-            message.id !== "doc-summary" &&
-            message.id !== "welcome" &&
-            message.text.trim().length > 0
-        )
-          ? "chat"
-          : "brief"
-      );
-      setIsSummarizing(false);
-      setSummaryError("");
       setPrivacy({
         ...normalizePrivacySettings(session.privacy),
         engine: enginePreferenceRef.current,
@@ -694,118 +697,6 @@ export default function VerityApp({
     []
   );
 
-  const generateSummary = useCallback(
-    async (
-      documentIdValue: string,
-      textValue: string,
-      privacyValue: PrivacySettings,
-      token: number
-    ) => {
-      summaryAbortRef.current?.abort();
-      const controller = new AbortController();
-      summaryAbortRef.current = controller;
-      setSummaryError("");
-      setIsSummarizing(true);
-      setStatusMessage("Generating a structured brief...");
-      try {
-        const summaryResponse = await fetch("/api/summarize", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            documentId: documentIdValue,
-            documentText: textValue,
-            privacy: privacyValue,
-          }),
-        });
-
-        if (token !== activeRequestRef.current) return;
-        if (!summaryResponse.ok) {
-          const err = await summaryResponse.json().catch(() => ({}));
-          throw new Error(
-            friendlyErrorFromResponse(
-              summaryResponse.status,
-              err.error,
-              "summary"
-            )
-          );
-        }
-
-        const reader = summaryResponse.body?.getReader();
-        let accumulatedSummary = "";
-        if (reader) {
-          const decoder = new TextDecoder();
-          let summaryRaf: number | null = null;
-          let lastSummaryFlush = 0;
-          const flushSummary = () => {
-            setSummary(accumulatedSummary);
-            lastSummaryFlush = performance.now();
-          };
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (token !== activeRequestRef.current) return;
-            accumulatedSummary += decoder.decode(value, { stream: true });
-            if (performance.now() - lastSummaryFlush >= 50) {
-              flushSummary();
-            } else if (summaryRaf === null) {
-              summaryRaf = requestAnimationFrame(() => {
-                summaryRaf = null;
-                if (token === activeRequestRef.current) flushSummary();
-              });
-            }
-          }
-          accumulatedSummary += decoder.decode();
-          if (summaryRaf !== null) cancelAnimationFrame(summaryRaf);
-          if (token === activeRequestRef.current) {
-            setSummary(accumulatedSummary);
-          }
-        } else {
-          accumulatedSummary = await summaryResponse.text();
-          if (token !== activeRequestRef.current) return;
-          setSummary(accumulatedSummary);
-        }
-        setStatusMessage("");
-        setAnnouncement("Document brief ready.");
-      } catch (sumErr) {
-        if (sumErr instanceof Error && sumErr.name === "AbortError") {
-          setStatusMessage("");
-          return;
-        }
-        if (token !== activeRequestRef.current) return;
-        console.warn("Summary streaming error:", sumErr);
-        setSummaryError(friendlyErrorFromException(sumErr, "summary"));
-        setStatusMessage("");
-      } finally {
-        if (summaryAbortRef.current === controller) {
-          summaryAbortRef.current = null;
-        }
-        if (token === activeRequestRef.current) {
-          setIsSummarizing(false);
-        }
-      }
-    },
-    []
-  );
-
-  const handleRetrySummary = useCallback(() => {
-    if (!documentText || isSummarizing) return;
-    void generateSummary(
-      documentId,
-      documentText,
-      privacy,
-      activeRequestRef.current
-    );
-  }, [documentId, documentText, privacy, isSummarizing, generateSummary]);
-
-  const handleStopSummary = useCallback(() => {
-    summaryAbortRef.current?.abort();
-    summaryAbortRef.current = null;
-    setIsSummarizing(false);
-    setStatusMessage("");
-    setAnnouncement("Summary generation stopped.");
-  }, []);
-
   const handleUploadFile = async (file: File) => {
     if (isUploading) return;
     if (
@@ -836,8 +727,6 @@ export default function VerityApp({
     if (previousRecord) void saveSessionRecord(previousRecord);
 
     const token = ++activeRequestRef.current;
-    summaryAbortRef.current?.abort();
-    summaryAbortRef.current = null;
     setIsAnswering(false);
     revokePdfUrl();
 
@@ -856,7 +745,6 @@ export default function VerityApp({
     setDocumentId("");
     setDocumentText("");
     setChunks([]);
-    setSummary("");
     setTotalPages(1);
     setChatMessages([]);
     setActiveChunkIndex(null);
@@ -864,9 +752,6 @@ export default function VerityApp({
     setShowPrivacy(false);
     setViewerOpen(true);
     setMobilePane("chat");
-    setWorkspaceView("brief");
-    setIsSummarizing(false);
-    setSummaryError("");
     if (isMobileViewport()) setSidebarOpen(false);
     setSessionNotice("");
     setStorageWarning("");
@@ -914,19 +799,14 @@ export default function VerityApp({
 
       setDocumentId(extractData.documentId);
       setDocumentText(extractData.text);
-      setAnnouncement(`Document loaded: ${file.name}.`);
+      setAnnouncement(
+        `Document loaded: ${file.name}. Ask a question about it below.`
+      );
       setChunks(extractData.chunks || []);
       setTotalPages(extractData.totalPages || 1);
-      setSummary("");
       setIsUploading(false);
-      setWorkspaceView("brief");
+      setStatusMessage("");
       navigateToSessionUrl(newSessionId);
-      await generateSummary(
-        extractData.documentId,
-        extractData.text,
-        initialPrivacy,
-        token
-      );
     } catch (err) {
       if (token !== activeRequestRef.current) return;
       if (err instanceof Error && err.name === "AbortError") return;
@@ -968,6 +848,7 @@ export default function VerityApp({
 
   const handleDeleteSession = async (id: string) => {
     try {
+      cancelAskTask(id);
       await deleteSession(id);
       if (id === sessionId) {
         clearWorkspace();
@@ -1000,6 +881,7 @@ export default function VerityApp({
 
   const handleClearAllSessions = async () => {
     try {
+      cancelAllAskTasks();
       await clearSessions();
       clearWorkspace();
       navigateToSessionUrl(null, true);
@@ -1173,8 +1055,6 @@ export default function VerityApp({
         sessions={sessions}
         currentSessionId={sessionId}
         open={sidebarOpen}
-        documentLoaded={isDocumentLoaded}
-        privacyEntityCount={privacyEntityCount}
         storageWarning={storageWarning}
         onToggle={() => setSidebarOpen((prev) => !prev)}
         onNewChat={handleResetDocument}
@@ -1182,286 +1062,184 @@ export default function VerityApp({
         onRename={handleRenameSession}
         onDelete={handleDeleteSession}
         onClearAll={handleClearAllSessions}
-        onOpenPrivacy={() => setShowPrivacy(true)}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col bg-bg">
-        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-bg px-4 sm:px-5">
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <h1
-                key={isDocumentLoaded ? displayName : "new-review"}
-                className="title-enter truncate font-serif text-base font-medium text-text-main"
-              >
-                {isDocumentLoaded ? displayName : "New review"}
-              </h1>
-              {isDocumentLoaded && (
-                <span className="hidden shrink-0 items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-meta text-text-muted sm:inline-flex">
-                  {totalPages} {totalPages === 1 ? "page" : "pages"}
-                  <span aria-hidden="true">·</span>
-                  Local
-                </span>
-              )}
-            </div>
-            {statusMessage && (
-              <p
-                role="status"
-                aria-live="polite"
-                className="truncate text-meta text-text-muted"
-              >
-                {statusMessage}
-              </p>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowHelp(true)}
-              aria-label="How Verity works"
-              title="How Verity works, privacy, and shortcuts"
-              className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary transition-colors hover:bg-hover hover:text-text-main sm:h-8 sm:w-8 cursor-pointer"
-            >
-              <HelpIcon size={16} />
-            </button>
-            {isDocumentLoaded && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setShowPrivacy(true)}
-                  title="Preview what leaves this device for AI analysis"
-                  className="hidden h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-main sm:inline-flex cursor-pointer"
-                >
-                  <ShieldIcon size={15} className="text-accent" />
-                  Privacy{privacyEntityCount > 0 ? ` (${privacyEntityCount})` : ""}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewerOpen((prev) => !prev)}
-                  aria-pressed={viewerOpen}
-                  title={viewerOpen ? "Hide document" : "Show document"}
-                  className={`hidden h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-colors cursor-pointer lg:inline-flex ${
-                    viewerOpen
-                      ? "border-border-strong bg-surface text-text-main"
-                      : "border-border bg-surface text-text-secondary hover:bg-hover hover:text-text-main"
-                  }`}
-                >
-                  <PanelRightIcon size={15} />
-                  <span>Document</span>
-                </button>
-              </>
-            )}
-          </div>
-        </header>
-
-        {isDocumentLoaded && (
-          <div className="flex shrink-0 justify-center border-b border-border bg-bg px-3 py-1.5 lg:hidden">
-            <div
-              role="tablist"
-              aria-label="Workspace view"
-              className="inline-flex w-full max-w-xs rounded-xl border border-border bg-surface p-1"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mobilePane === "chat"}
-                onClick={() => setMobilePane("chat")}
-                className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium transition-colors cursor-pointer ${
-                  mobilePane === "chat"
-                    ? "bg-surface-elevated text-text-main shadow-sm"
-                    : "text-text-secondary hover:text-text-main"
-                }`}
-              >
-                <MessageSquareIcon size={16} />
-                Chat
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mobilePane === "document"}
-                onClick={() => setMobilePane("document")}
-                className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium transition-colors cursor-pointer ${
-                  mobilePane === "document"
-                    ? "bg-surface-elevated text-text-main shadow-sm"
-                    : "text-text-secondary hover:text-text-main"
-                }`}
-              >
-                <FileTextIcon size={16} />
-                Document
-              </button>
-            </div>
-          </div>
-        )}
-
-        {sessionNotice && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="flex items-center justify-between border-b border-info/30 bg-info/10 px-4 py-2 text-xs text-info"
-          >
-            <span>{sessionNotice}</span>
-            <button
-              type="button"
-              onClick={() => setSessionNotice("")}
-              className="ml-4 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-info hover:bg-info/10 hover:text-text-main cursor-pointer lg:h-6 lg:w-6"
-              aria-label="Dismiss session notice"
-            >
-              <XIcon size={14} />
-            </button>
-          </div>
-        )}
-
-        {errorMessage && (
-          <div
-            role="alert"
-            className="flex items-center justify-between border-b border-danger/30 bg-danger/10 px-4 py-2 text-xs text-danger"
-          >
-            <span>{errorMessage}</span>
-            <button
-              type="button"
-              onClick={() => setErrorMessage("")}
-              className="ml-4 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-danger hover:bg-danger/10 hover:text-text-main cursor-pointer lg:h-6 lg:w-6"
-              aria-label="Dismiss error"
-            >
-              <XIcon size={14} />
-            </button>
-          </div>
-        )}
+      <div className="relative flex min-w-0 flex-1 flex-col bg-bg">
 
         <main className="flex min-h-0 flex-1 overflow-hidden">
           <section
             role="region"
             aria-label="Chat"
-            aria-busy={isUploading || isRestoring || isSummarizing}
-            className={`min-w-0 flex-1 flex-col bg-bg ${
+            aria-busy={isUploading || isRestoring}
+            className={`relative min-w-0 flex-1 flex-col bg-bg ${
               isDocumentLoaded && mobilePane === "document"
                 ? "hidden lg:flex"
                 : "flex"
             }`}
           >
-            {!isDocumentLoaded ? (
-              <ChatInterface
-                key={sessionId || "welcome"}
-                documentId={documentId}
-                documentText={documentText}
-                fileName={displayName}
-                summary={summary}
-                disabled={!isDocumentLoaded || isRestoring || isReadOnly}
-                onCitationClick={handleCitationClick}
-                onUploadFile={handleUploadFile}
-                isUploading={isUploading}
-                initialMessages={chatMessages}
-                onMessagesChange={handleMessagesChange}
-                privacy={privacy}
-                isReadOnly={isReadOnly}
-                readOnlyReason="Restored session is read-only. Reconnect the local server to ask questions."
-                isRestoring={isRestoring}
-                enhancedPrivacyEnabled={enginePreference === "rehydra"}
-                modelStatus={modelStatus}
-                onToggleEnhancedPrivacy={handleToggleEnhancedPrivacy}
-                chunks={chunks}
-                uploadError={uploadError}
-                onDismissUploadError={() => setUploadError("")}
-                onAnsweringChange={setIsAnswering}
-              />
-            ) : (
-              <>
-                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-bg px-3 py-2 sm:px-5">
-                  <div
-                    role="tablist"
-                    aria-label="Workspace section"
-                    className="inline-flex rounded-xl border border-border bg-surface p-1"
+          <header className="floating-chrome-top pointer-events-none absolute inset-x-0 top-0 z-30 px-4 pb-5 pt-3 sm:px-5">
+            <div className="pointer-events-auto flex min-h-11 items-center gap-2 lg:min-h-8">
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-2">
+                  <h1
+                    key={isDocumentLoaded ? displayName : "new-review"}
+                    className="title-enter truncate font-serif text-base font-medium text-text-main"
                   >
+                    {isDocumentLoaded ? displayName : "New review"}
+                  </h1>
+                </div>
+                {statusMessage && (
+                  <p
+                    role="status"
+                    aria-live="polite"
+                    className="truncate text-meta text-text-muted"
+                  >
+                    {statusMessage}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setShowHelp(true)}
+                  aria-label="How Verity works"
+                  title="How Verity works, privacy, and shortcuts"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-hover hover:text-text-main sm:h-9 sm:w-9 cursor-pointer"
+                >
+                  <HelpIcon size={17} />
+                </button>
+                {isDocumentLoaded && (
+                  <>
                     <button
                       type="button"
-                      role="tab"
-                      aria-selected={workspaceView === "brief"}
-                      onClick={() => setWorkspaceView("brief")}
-                      className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors cursor-pointer sm:min-h-9 ${
-                        workspaceView === "brief"
-                          ? "bg-surface-elevated text-text-main shadow-sm"
-                          : "text-text-secondary hover:text-text-main"
-                      }`}
+                      onClick={() => setShowPrivacy(true)}
+                      title="Preview what leaves this device for AI analysis"
+                      className="hidden min-h-9 items-center gap-1.5 rounded-full px-2.5 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-main sm:inline-flex cursor-pointer"
                     >
-                      <FileTextIcon size={15} />
-                      Summary
+                      Privacy
+                      {privacyEntityCount > 0 ? ` (${privacyEntityCount})` : ""}
                     </button>
                     <button
                       type="button"
-                      role="tab"
-                      aria-selected={workspaceView === "chat"}
-                      onClick={() => setWorkspaceView("chat")}
-                      className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors cursor-pointer sm:min-h-9 ${
-                        workspaceView === "chat"
-                          ? "bg-surface-elevated text-text-main shadow-sm"
-                          : "text-text-secondary hover:text-text-main"
+                      onClick={() => setViewerOpen((prev) => !prev)}
+                      aria-pressed={viewerOpen}
+                      title={viewerOpen ? "Hide document" : "Show document"}
+                      className={`hidden min-h-9 items-center gap-1.5 rounded-full px-2.5 text-xs transition-colors cursor-pointer lg:inline-flex ${
+                        viewerOpen
+                          ? "bg-hover text-text-main"
+                          : "text-text-secondary hover:bg-hover hover:text-text-main"
                       }`}
                     >
-                      <MessageSquareIcon size={15} />
-                      Chat
+                      <PanelRightIcon size={15} />
+                      <span>Document</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {isDocumentLoaded && (
+              <div className="pointer-events-auto mt-2 flex justify-center lg:hidden">
+                <div
+                  role="tablist"
+                  aria-label="Workspace view"
+                  className="inline-flex w-full max-w-xs rounded-xl border border-border bg-surface-elevated/95 p-1 shadow-sm backdrop-blur"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mobilePane === "chat"}
+                    onClick={() => setMobilePane("chat")}
+                    className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium transition-colors cursor-pointer ${
+                      mobilePane === "chat"
+                        ? "bg-surface text-text-main shadow-sm"
+                        : "text-text-secondary hover:text-text-main"
+                    }`}
+                  >
+                    <MessageSquareIcon size={16} />
+                    Chat
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mobilePane === "document"}
+                    onClick={() => setMobilePane("document")}
+                    className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium transition-colors cursor-pointer ${
+                      mobilePane === "document"
+                        ? "bg-surface text-text-main shadow-sm"
+                        : "text-text-secondary hover:text-text-main"
+                    }`}
+                  >
+                    <FileTextIcon size={16} />
+                    Document
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(sessionNotice || errorMessage) && (
+              <div className="pointer-events-auto mt-2 space-y-1.5">
+                {sessionNotice && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex items-center justify-between rounded-lg border border-info/30 bg-info/10 px-3 py-1.5 text-xs text-info backdrop-blur"
+                  >
+                    <span>{sessionNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSessionNotice("")}
+                      className="ml-4 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-info hover:bg-info/10 hover:text-text-main lg:h-6 lg:w-6 cursor-pointer"
+                      aria-label="Dismiss session notice"
+                    >
+                      <XIcon size={14} />
                     </button>
                   </div>
-                  {workspaceView === "chat" && (
+                )}
+                {errorMessage && (
+                  <div
+                    role="alert"
+                    className="flex items-center justify-between rounded-lg border border-danger/30 bg-danger/10 px-3 py-1.5 text-xs text-danger backdrop-blur"
+                  >
+                    <span>{errorMessage}</span>
                     <button
                       type="button"
-                      onClick={() => setWorkspaceView("brief")}
-                      className="hidden items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-hover hover:text-text-main sm:inline-flex cursor-pointer"
+                      onClick={() => setErrorMessage("")}
+                      className="ml-4 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-danger hover:bg-danger/10 hover:text-text-main lg:h-6 lg:w-6 cursor-pointer"
+                      aria-label="Dismiss error"
                     >
-                      Back to summary
+                      <XIcon size={14} />
                     </button>
-                  )}
-                </div>
-
-                <div
-                  className={`${
-                    workspaceView === "brief" ? "flex" : "hidden"
-                  } min-h-0 flex-1 flex-col`}
-                >
-                  <DocumentBrief
-                    summary={summary}
-                    isSummarizing={isSummarizing}
-                    summaryError={summaryError}
-                    fileName={displayName}
-                    onAsk={() => setWorkspaceView("chat")}
-                    onRetrySummary={handleRetrySummary}
-                    onStopSummary={handleStopSummary}
-                    chunks={chunks}
-                    onCitationClick={handleCitationClick}
-                  />
-                </div>
-
-                <div
-                  className={`${
-                    workspaceView === "chat" ? "flex" : "hidden"
-                  } min-h-0 flex-1 flex-col`}
-                >
-                  <ChatInterface
-                    key={sessionId || "welcome"}
-                    documentId={documentId}
-                    documentText={documentText}
-                    fileName={displayName}
-                    summary={summary}
-                    disabled={!isDocumentLoaded || isRestoring || isReadOnly}
-                    onCitationClick={handleCitationClick}
-                    onUploadFile={handleUploadFile}
-                    isUploading={isUploading}
-                    initialMessages={chatMessages}
-                    onMessagesChange={handleMessagesChange}
-                    privacy={privacy}
-                    isReadOnly={isReadOnly}
-                    readOnlyReason="Restored session is read-only. Reconnect the local server to ask questions."
-                    isRestoring={isRestoring}
-                    enhancedPrivacyEnabled={enginePreference === "rehydra"}
-                    modelStatus={modelStatus}
-                    onToggleEnhancedPrivacy={handleToggleEnhancedPrivacy}
-                    chunks={chunks}
-                    uploadError={uploadError}
-                    onDismissUploadError={() => setUploadError("")}
-                    onAnsweringChange={setIsAnswering}
-                  />
-                </div>
-              </>
+                  </div>
+                )}
+              </div>
             )}
+          </header>
+            <ChatInterface
+              key={sessionId || "welcome"}
+              sessionId={sessionId || "welcome"}
+              persistSessionMessages={persistMessagesForSession}
+              documentId={documentId}
+              documentText={documentText}
+              disabled={!isDocumentLoaded || isRestoring || isReadOnly}
+              onCitationClick={handleCitationClick}
+              onUploadFile={handleUploadFile}
+              isUploading={isUploading}
+              initialMessages={chatMessages}
+              onMessagesChange={handleMessagesChange}
+              privacy={privacy}
+              isReadOnly={isReadOnly}
+              readOnlyReason="Restored session is read-only. Reconnect the local server to ask questions."
+              isRestoring={isRestoring}
+              enhancedPrivacyEnabled={enginePreference === "rehydra"}
+              modelStatus={modelStatus}
+              onToggleEnhancedPrivacy={handleToggleEnhancedPrivacy}
+              chunks={chunks}
+              uploadError={uploadError}
+              onDismissUploadError={() => setUploadError("")}
+              onAnsweringChange={setIsAnswering}
+            />
           </section>
 
           {isDocumentLoaded && (
@@ -1480,7 +1258,6 @@ export default function VerityApp({
                   documentText={documentText}
                   chunks={chunks}
                   totalPages={totalPages}
-                  fileName={displayName}
                   pdfDataUrl={pdfDataUrl}
                   activeChunkIndex={activeChunkIndex}
                   onClearActiveChunk={() => setActiveChunkIndex(null)}
@@ -1515,6 +1292,8 @@ export default function VerityApp({
           fileName={displayName}
           privacy={privacy}
           onChange={setPrivacy}
+          modelStatus={modelStatus}
+          onToggleEnhancedPrivacy={handleToggleEnhancedPrivacy}
           onClose={() => setShowPrivacy(false)}
         />
       )}

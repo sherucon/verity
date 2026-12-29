@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { animated, useReducedMotion, useSpring } from "@react-spring/web";
 import { XIcon } from "./icons";
 
 interface HelpPanelProps {
@@ -11,6 +12,19 @@ export default function HelpPanel({ onClose }: HelpPanelProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  const reducedMotion = useReducedMotion();
+  const overlaySpring = useSpring({
+    from: { opacity: 0 },
+    to: { opacity: 1 },
+    config: { tension: 260, friction: 26 },
+    immediate: Boolean(reducedMotion),
+  });
+  const panelSpring = useSpring({
+    from: { opacity: 0, transform: "translateY(18px) scale(0.95)" },
+    to: { opacity: 1, transform: "translateY(0px) scale(1)" },
+    config: { tension: 300, friction: 22, mass: 0.9 },
+    immediate: Boolean(reducedMotion),
+  });
 
   useEffect(() => {
     previouslyFocusedRef.current =
@@ -52,25 +66,24 @@ export default function HelpPanel({ onClose }: HelpPanelProps) {
   }, [onClose]);
 
   return (
-    <div
-      className="modal-overlay-enter fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4"
+    <animated.div
+      style={overlaySpring}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div
+      <animated.div
         ref={dialogRef}
+        style={panelSpring}
         role="dialog"
         aria-modal="true"
         aria-labelledby="help-title"
-        className="modal-enter flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl border border-border bg-surface-elevated text-text-main shadow-modal"
+        className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl border border-border bg-surface-elevated text-text-main shadow-modal"
       >
-        <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
           <div>
-            <p className="text-meta font-medium uppercase tracking-[0.14em] text-accent">
-              Guide
-            </p>
             <h2
               id="help-title"
               className="font-serif text-xl font-medium tracking-tight"
@@ -111,9 +124,10 @@ export default function HelpPanel({ onClose }: HelpPanelProps) {
                 §2.1, p.1
               </span>
               . Hover or focus a citation to preview its excerpt, click it or
-              use Open in PDF to jump to the exact clause. A highlight stays in
-              place until you dismiss it or open another citation. If a cited
-              source cannot be matched, it is marked source unavailable.
+              use Open in PDF to jump to the exact clause. The highlight marks
+              the clause briefly, then clears automatically after a few
+              seconds. If a cited source cannot be matched, it is marked source
+              unavailable.
             </p>
           </section>
 
@@ -141,7 +155,7 @@ export default function HelpPanel({ onClose }: HelpPanelProps) {
               <dt>
                 <kbd className="help-kbd">Esc</kbd>
               </dt>
-              <dd>Clear the PDF search or dismiss the citation highlight.</dd>
+              <dd>Clear the PDF search.</dd>
               <dt>
                 <kbd className="help-kbd">Tab</kbd>
               </dt>
@@ -179,7 +193,7 @@ export default function HelpPanel({ onClose }: HelpPanelProps) {
             </p>
           </section>
         </div>
-      </div>
-    </div>
+      </animated.div>
+    </animated.div>
   );
 }
