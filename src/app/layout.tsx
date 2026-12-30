@@ -48,20 +48,20 @@ export const metadata: Metadata = {
     locale: "en_US",
     url: "/",
     siteName: "Verity",
-    title: "Verity - A second pair of eyes for the fine print",
+    title: "Verity - Read any contract. See the exact clause.",
     description: siteDescription,
     images: [
       {
         url: "/og-image.png",
         width: 1200,
         height: 630,
-        alt: "Verity - A second pair of eyes for the fine print",
+        alt: "Verity - Read any contract, ask in plain English, and see the exact clause behind every answer.",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Verity - A second pair of eyes for the fine print",
+    title: "Verity - Read any contract. See the exact clause.",
     description: siteDescription,
     images: ["/og-image.png"],
   },

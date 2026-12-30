@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -70,6 +70,15 @@ const PRODUCT_QUESTIONS: ProductQuestion[] = [
   },
 ];
 
+const ROTATING_DOCUMENTS = [
+  "NDA",
+  "rent agreement",
+  "services agreement",
+  "employment contract",
+];
+
+const ROTATION_INTERVAL_MS = 2800;
+
 function ArrowDownIcon({
   size = 16,
   className,
@@ -101,6 +110,17 @@ export default function LandingHero({ demoId }: { demoId?: string }) {
   const titleId = useId();
   const [activeQuestionId, setActiveQuestionId] = useState("rent");
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [documentIndex, setDocumentIndex] = useState(0);
+
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      setDocumentIndex((index) => (index + 1) % ROTATING_DOCUMENTS.length);
+    }, ROTATION_INTERVAL_MS);
+    return () => window.clearInterval(interval);
+  }, []);
 
   const activeQuestion =
     PRODUCT_QUESTIONS.find((q) => q.id === activeQuestionId) ??
@@ -124,9 +144,16 @@ export default function LandingHero({ demoId }: { demoId?: string }) {
       />
 
       <h1 id={titleId} className={styles.heroTitle}>
-        <span className={styles.heroLine}>A second pair of eyes</span>
+        <span className={styles.heroLine}>Let&rsquo;s review your</span>
         <span className={styles.heroLine}>
-          for the <em>fine print.</em>
+          <span className={styles.srOnly}> legal documents.</span>
+          <em
+            key={documentIndex}
+            aria-hidden="true"
+            className={styles.heroWord}
+          >
+            {ROTATING_DOCUMENTS[documentIndex]}.
+          </em>
         </span>
       </h1>
       <p className={styles.heroBody}>
