@@ -32,7 +32,8 @@ export function friendlyErrorFromResponse(
   }
   if (status >= 500) {
     if (context === "upload") {
-      return "We couldn't read that PDF. It may be damaged, password-protected, or image-only. Try another file.";
+      if (clean && clean.length <= 280) return clean;
+      return "The document service had a temporary problem. Try again in a moment.";
     }
     if (context === "summary") {
       return "The summary could not be generated because the AI service had a temporary problem. Try again in a moment.";

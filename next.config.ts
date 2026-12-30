@@ -1,17 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Keep native/ML packages external for local and self-hosted runs. On
+  // serverless hosts the local embedding model is skipped at runtime, so
+  // route modules never load the native ONNX runtime.
   serverExternalPackages: ["@huggingface/transformers", "rehydra"],
-  // onnxruntime-node loads its shared library dynamically, so Vercel's file
-  // tracing misses libonnxruntime.so.1 unless it is included explicitly.
-  outputFileTracingIncludes: {
-    "/api/extract-text": [
-      "./node_modules/onnxruntime-node/bin/napi-v6/linux/x64/**/*",
-    ],
-    "/api/ask": [
-      "./node_modules/onnxruntime-node/bin/napi-v6/linux/x64/**/*",
-    ],
-  },
 };
 
 export default nextConfig;
