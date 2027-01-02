@@ -577,14 +577,6 @@ export default function ChatInterface({
                     "Enhanced model download failed. Click the switch to try again."}
                 </p>
               )}
-
-              {displayedPrivacyEnabled &&
-                displayedModelStatus?.status === "ready" && (
-                  <p className="mt-2 text-meta text-text-muted">
-                    Extra privacy protection is on. New questions use on-device
-                    AI to hide more details before text is sent for analysis.
-                  </p>
-                )}
             </div>
 
             <p className="mt-5 text-center text-body text-text-muted">
